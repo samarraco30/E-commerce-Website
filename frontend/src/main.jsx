@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import { CartProvider } from './context/CartContext.jsx'
+import { WishlistProvider } from './context/WishlistContext.jsx'
+import { ToastProvider } from './context/ToastContext.jsx'
 import './styles/variables.css'
+import './styles/design-system.css'
 import './index.css'
 
 document.addEventListener('error', event => {
@@ -13,15 +16,19 @@ document.addEventListener('error', event => {
   }
 
   image.dataset.fallbackApplied = 'true'
-  image.src = '/images/product-image-unavailable.svg'
+  image.src = image.dataset.fallbackSrc || '/images/product-image-unavailable.svg'
 }, true)
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
-      <CartProvider>
-        <App />
-      </CartProvider>
+      <ToastProvider>
+        <WishlistProvider>
+          <CartProvider>
+            <App />
+          </CartProvider>
+        </WishlistProvider>
+      </ToastProvider>
     </BrowserRouter>
   </React.StrictMode>
 )

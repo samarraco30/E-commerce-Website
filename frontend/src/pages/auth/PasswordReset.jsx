@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, KeyRound, Mail, ShoppingBag } from 'lucide-react'
+import { AlertCircle, ArrowLeft, KeyRound, Mail } from 'lucide-react'
 import api from '../../services/api'
+import { getPasswordRequirements } from '../../utils/authValidation'
+import { useToast } from '../../context/ToastContext'
+import Alert from '../../components/common/Alert'
 import './PasswordReset.css'
 
 export default function PasswordReset() {
+  const { success: toastSuccess } = useToast()
   const location = useLocation()
   const navigate = useNavigate()
   const resetMode = location.pathname === '/reset-password'
@@ -15,12 +19,37 @@ export default function PasswordReset() {
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const handleSubmit = async event => {
     event.preventDefault()
     setError('')
     setMessage('')
+
+    const nextFieldErrors = {}
+    if (!email.trim()) {
+      nextFieldErrors.email = 'Enter your email address.'
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      nextFieldErrors.email = 'Enter a valid email address.'
+    }
+
+    if (resetMode) {
+      const passwordRequirements = getPasswordRequirements(password)
+      if (passwordRequirements.length > 0) {
+        nextFieldErrors.password = passwordRequirements.join(' ')
+      }
+
+      if (!passwordRequirements.length && password !== passwordConfirmation) {
+        nextFieldErrors.passwordConfirmation = 'Passwords do not match.'
+      }
+    }
+
+    setFieldErrors(nextFieldErrors)
+    if (Object.keys(nextFieldErrors).length > 0) {
+        return
+    }
+
     setIsSubmitting(true)
 
     try {
@@ -37,6 +66,7 @@ export default function PasswordReset() {
           email: email.trim()
         })
         setMessage(data.message)
+        toastSuccess('Reset link requested', data.message)
       }
     } catch (requestError) {
       const validationErrors = requestError.response?.data?.errors
@@ -54,8 +84,7 @@ export default function PasswordReset() {
     <main className="password-reset-page">
       <section className="password-reset-card">
         <Link to="/" className="password-reset-brand">
-          <ShoppingBag size={26} />
-          <span>ALT F4</span>
+          <img className="password-reset-logo" src="/images/tuklas_navy.png" alt="Tuklas" />
         </Link>
 
         <div className="password-reset-icon">
@@ -68,24 +97,34 @@ export default function PasswordReset() {
             : 'Enter the email address linked to your account and we will send you a reset link.'}
         </p>
 
-        {error && <div className="password-reset-alert error" role="alert">{error}</div>}
+        {error && <Alert type="error" className="password-reset-alert">{error}</Alert>}
         {message && (
-          <div className="password-reset-alert success" role="status">
-            {message}
-          </div>
+          <Alert type="success" className="password-reset-alert">{message}</Alert>
         )}
 
         {!(resetMode && !token) && !(resetMode && message) && (
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} noValidate>
             <label>
               Email address
               <input
+                id="reset-email"
                 type="email"
                 value={email}
-                onChange={event => setEmail(event.target.value)}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={fieldErrors.email ? 'reset-email-error' : undefined}
+                onChange={event => {
+                  setEmail(event.target.value)
+                  setError('')
+                  setFieldErrors(current => ({ ...current, email: '' }))
+                }}
                 autoComplete="email"
                 required
               />
+              {fieldErrors.email && (
+                <small className="password-reset-field-error" id="reset-email-error" role="alert">
+                  <AlertCircle size={14} aria-hidden="true" />{fieldErrors.email}
+                </small>
+              )}
             </label>
 
             {resetMode && (
@@ -93,24 +132,51 @@ export default function PasswordReset() {
                 <label>
                   New password
                   <input
+                    id="reset-password"
                     type="password"
                     value={password}
-                    onChange={event => setPassword(event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'reset-password-error' : undefined}
+                    onChange={event => {
+                      setPassword(event.target.value)
+                      setError('')
+                      setFieldErrors(current => ({ ...current, password: '' }))
+                    }}
                     autoComplete="new-password"
-                    minLength={8}
                     required
                   />
+                  {fieldErrors.password && (
+                    <small className="password-reset-field-error" id="reset-password-error" role="alert">
+                      <AlertCircle size={14} aria-hidden="true" />{fieldErrors.password}
+                    </small>
+                  )}
+                  <span>
+                    {getPasswordRequirements(password).length
+                      ? getPasswordRequirements(password).join(' ')
+                      : 'Your password meets all requirements.'}
+                  </span>
                 </label>
                 <label>
                   Confirm new password
                   <input
+                    id="reset-password-confirmation"
                     type="password"
                     value={passwordConfirmation}
-                    onChange={event => setPasswordConfirmation(event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.passwordConfirmation)}
+                    aria-describedby={fieldErrors.passwordConfirmation ? 'reset-confirmation-error' : undefined}
+                    onChange={event => {
+                      setPasswordConfirmation(event.target.value)
+                      setError('')
+                      setFieldErrors(current => ({ ...current, passwordConfirmation: '' }))
+                    }}
                     autoComplete="new-password"
-                    minLength={8}
                     required
                   />
+                  {fieldErrors.passwordConfirmation && (
+                    <small className="password-reset-field-error" id="reset-confirmation-error" role="alert">
+                      <AlertCircle size={14} aria-hidden="true" />{fieldErrors.passwordConfirmation}
+                    </small>
+                  )}
                 </label>
               </>
             )}

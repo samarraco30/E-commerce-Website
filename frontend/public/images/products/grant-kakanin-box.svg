@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">Assorted kakanin celebration box</title>
+  <desc id="description">Illustrated open kraft gift box filled with colorful purple, green, and golden Filipino rice cakes, topped with coconut and banana leaves on a soft pink background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#f8e9e9"/>
+      <stop offset="1" stop-color="#f5d8bb"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#d89a5c"/>
+      <stop offset="1" stop-color="#a86637"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="900" rx="38" fill="url(#bg)"/>
+  <circle cx="956" cy="182" r="132" fill="#f7cfd0" opacity=".62"/>
+  <path d="M96 737c158-91 286-89 414-30 131 61 317 68 561-20" fill="none" stroke="#d59e7c" stroke-width="5" opacity=".4"/>
+  <ellipse cx="608" cy="730" rx="338" ry="39" fill="#8a5845" opacity=".17"/>
+  <path d="M258 396 602 249l343 148-341 166z" fill="#f2c98c" stroke="#a66c3b" stroke-width="9"/>
+  <path d="M258 396v238l346 176V563z" fill="url(#box)" stroke="#a66c3b" stroke-width="9"/>
+  <path d="M604 563v247l341-177V397z" fill="#bd7740" stroke="#a66c3b" stroke-width="9"/>
+  <path d="m329 410 273-116 267 114-266 130z" fill="#f7ead4" stroke="#bc8957" stroke-width="7"/>
+  <path d="M410 378c52-77 115-68 166 4-50 67-118 74-166-4z" fill="#7e9c51"/>
+  <path d="M439 379c44-26 82-29 133 1" fill="none" stroke="#c1d08d" stroke-width="5"/>
+  <path d="M583 363c50-69 111-61 151 8-47 64-111 66-151-8z" fill="#6e924c"/>
+  <path d="M608 366c37-21 75-20 119 4" fill="none" stroke="#c1d08d" stroke-width="5"/>
+  <g>
+    <rect x="368" y="390" width="121" height="82" rx="24" fill="#9f56a3"/>
+    <rect x="384" y="402" width="88" height="54" rx="18" fill="#bd75b7"/>
+    <circle cx="410" cy="422" r="5" fill="#fff1d2"/><circle cx="438" cy="434" r="5" fill="#fff1d2"/>
+    <rect x="500" y="407" width="128" height="76" rx="20" fill="#e9b64f"/>
+    <path d="M520 427h88m-78 20h70" stroke="#fff0bd" stroke-width="7" stroke-linecap="round"/>
+    <rect x="641" y="397" width="126" height="81" rx="25" fill="#75a86b"/>
+    <path d="M660 416h87m-75 22h68m-56 21h41" stroke="#cce4a8" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="468" cy="500" r="45" fill="#f0d275"/>
+    <circle cx="468" cy="500" r="31" fill="#f8e7ae"/>
+    <circle cx="590" cy="516" r="47" fill="#a75b9f"/>
+    <circle cx="590" cy="516" r="30" fill="#d38ac2"/>
+    <circle cx="704" cy="504" r="46" fill="#d88655"/>
+    <circle cx="704" cy="504" r="29" fill="#f1b176"/>
+  </g>
+  <path d="M814 315c56-39 97-42 130-29-34 42-75 61-130 29zm19 1c29-7 58-13 90-18" fill="#708e4e"/>
+  <rect x="475" y="631" width="270" height="67" rx="12" fill="#fff4dd" stroke="#d8b27f" stroke-width="3"/>
+  <text x="610" y="660" fill="#775034" font-family="Georgia,serif" font-size="28" font-weight="700" text-anchor="middle">KAKANIN BOX</text>
+  <text x="610" y="685" fill="#9b7049" font-family="Arial,sans-serif" font-size="16" text-anchor="middle" letter-spacing="3">A LITTLE OF EVERYTHING</text>
+  <text x="84" y="105" fill="#9d5d5a" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5">A SWEET FILIPINO GATHERING</text>
+</svg>

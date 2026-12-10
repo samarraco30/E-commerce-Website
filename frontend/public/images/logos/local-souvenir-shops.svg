@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#e8f2f6"/>
+  <path d="M25 37h34v25H25z" fill="#fff" stroke="#508497" stroke-width="3"/>
+  <path d="m23 37 5-12h28l5 12m-27 0v7m9-7v7m9-7v7" fill="#f1c979" stroke="#508497" stroke-linejoin="round" stroke-width="2.5"/>
+  <text x="88" y="35" fill="#3d6e7c" font-family="Georgia,serif" font-size="18" font-weight="700">LOCAL SOUVENIR</text>
+  <text x="89" y="56" fill="#3d6e7c" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.8">SHOPS</text>
+</svg>

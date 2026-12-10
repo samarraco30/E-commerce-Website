@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">Fresh brown eggs in a 30-piece tray</title>
+  <desc id="description">Illustrated kraft-paper egg tray holding warm brown and cream eggs, with a green freshness label and soft farm-inspired accents on a pale yellow background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fbf4df"/>
+      <stop offset="1" stop-color="#e6ebce"/>
+    </linearGradient>
+    <linearGradient id="carton" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#d0a36f"/>
+      <stop offset="1" stop-color="#9b7048"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="900" rx="38" fill="url(#bg)"/>
+  <circle cx="933" cy="172" r="130" fill="#e0e9c6"/>
+  <path d="M170 694c86-67 158-89 252-50m430 0c85-43 159-38 242 21" fill="none" stroke="#a5b47c" stroke-width="7" stroke-linecap="round"/>
+  <path d="M256 659c-38-63-31-112 22-150 43 56 38 107-22 150zm734 7c21-70 64-102 128-96-13 67-55 102-128 96z" fill="#7f985f"/>
+  <ellipse cx="601" cy="733" rx="354" ry="38" fill="#657446" opacity=".17"/>
+  <path d="M273 510c15-96 42-143 87-143h484c45 0 72 47 87 143l-50 165c-7 24-27 39-52 39H375c-25 0-45-15-52-39z" fill="url(#carton)" stroke="#8a623e" stroke-width="9"/>
+  <path d="M290 521h624l-33 115H323z" fill="#b88755" stroke="#8a623e" stroke-width="7"/>
+  <g stroke="#8a623e" stroke-width="5">
+    <ellipse cx="370" cy="488" rx="49" ry="58" fill="#f1d8b1"/>
+    <ellipse cx="480" cy="476" rx="49" ry="61" fill="#b97143"/>
+    <ellipse cx="593" cy="472" rx="50" ry="63" fill="#e8c89c"/>
+    <ellipse cx="707" cy="476" rx="49" ry="61" fill="#a9613b"/>
+    <ellipse cx="818" cy="488" rx="49" ry="58" fill="#e7c494"/>
+  </g>
+  <g fill="#fff1d4" opacity=".6">
+    <ellipse cx="354" cy="466" rx="10" ry="18" transform="rotate(24 354 466)"/>
+    <ellipse cx="464" cy="454" rx="10" ry="18" transform="rotate(24 464 454)"/>
+    <ellipse cx="577" cy="450" rx="10" ry="18" transform="rotate(24 577 450)"/>
+    <ellipse cx="691" cy="454" rx="10" ry="18" transform="rotate(24 691 454)"/>
+    <ellipse cx="802" cy="466" rx="10" ry="18" transform="rotate(24 802 466)"/>
+  </g>
+  <rect x="401" y="590" width="398" height="119" rx="16" fill="#f7f0dc" stroke="#94714b" stroke-width="4"/>
+  <text x="600" y="632" fill="#536b46" font-family="Georgia,serif" font-size="32" font-weight="700" text-anchor="middle" letter-spacing="3">FRESH BROWN EGGS</text>
+  <text x="600" y="674" fill="#78633f" font-family="Arial,sans-serif" font-size="22" font-weight="700" text-anchor="middle" letter-spacing="4">30-PIECE TRAY</text>
+  <text x="84" y="105" fill="#657344" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5">A FARMHOUSE KITCHEN STAPLE</text>
+</svg>

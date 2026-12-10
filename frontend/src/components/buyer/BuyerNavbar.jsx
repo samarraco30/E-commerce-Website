@@ -9,23 +9,34 @@ import {
   ChevronDown,
   Menu,
   X,
-  Package,
-  MapPin,
   Settings,
   LogOut,
   Store,
-  ShoppingBag
+  ShoppingBag,
+  MessageCircle
 } from 'lucide-react'
 import { useCart } from '../../context/useCart'
 import api from '../../services/api'
-import { clearAuthSession, getAuthUser } from '../../utils/auth'
+import {
+  clearAuthSession,
+  getAuthUser,
+  getAuthSessionChangedEventName,
+  hasAuthToken
+} from '../../utils/auth'
+import { useWishlist } from '../../context/useWishlist'
+import { useToast } from '../../context/ToastContext'
 import '../../styles/buyer/buyer-navbar.css'
 
 export default function BuyerNavbar({ onSearch }) {
   const { itemCount } = useCart()
+  const { count: wishlistCount } = useWishlist()
+  const { error: toastError } = useToast()
   const [search, setSearch] = useState('')
+  const [accountUser, setAccountUser] = useState(getAuthUser)
   const [profileOpen, setProfileOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [sellerApplicationStatus, setSellerApplicationStatus] = useState(null)
+  const [sellerStatusKnown, setSellerStatusKnown] = useState(!hasAuthToken())
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState('')
@@ -33,7 +44,8 @@ export default function BuyerNavbar({ onSearch }) {
   const profileRef = useRef(null)
   const location = useLocation()
   const navigate = useNavigate()
-  const firstName = getAuthUser()?.name?.trim().split(/\s+/)[0] || 'Buyer'
+  const isMessagesActive = location.pathname.startsWith('/buyer/messages')
+  const isSeller = sellerApplicationStatus === 'approved'
   const isProductsActive = location.pathname.startsWith('/buyer/products')
   const isOrdersActive = location.pathname.startsWith('/buyer/orders')
   const isCategoriesActive =
@@ -54,6 +66,14 @@ export default function BuyerNavbar({ onSearch }) {
     '/buyer/account',
     '/buyer/wishlist'
   ].includes(location.pathname)
+  const accountName = accountUser?.name?.trim() || 'My Account'
+  const accountInitials = accountUser?.name
+    ?.trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(part => part[0])
+    .join('')
+    .toUpperCase()
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -71,6 +91,61 @@ export default function BuyerNavbar({ onSearch }) {
       document.removeEventListener('mousedown', handleOutsideClick)
     }
   }, [])
+
+  useEffect(() => {
+    let active = true
+    let requestId = 0
+
+    const loadSellerApplication = async () => {
+      const currentRequestId = ++requestId
+
+      if (!hasAuthToken()) {
+        setSellerApplicationStatus(null)
+        setSellerStatusKnown(true)
+        return
+      }
+
+      setSellerStatusKnown(false)
+
+      try {
+        const { data } = await api.get('/seller/application')
+        if (!active || currentRequestId !== requestId) return
+        setSellerApplicationStatus(data.data?.status || null)
+        setSellerStatusKnown(true)
+      } catch (requestError) {
+        if (!active || currentRequestId !== requestId) return
+
+        if (requestError.response?.status === 401) {
+          setSellerApplicationStatus(null)
+          setSellerStatusKnown(true)
+          return
+        }
+
+        toastError(
+          'Unable to verify seller account',
+          requestError.response?.data?.message ||
+            'Seller account status could not be loaded. Please refresh to try again.'
+        )
+      }
+    }
+
+    const authSessionChanged = getAuthSessionChangedEventName()
+    const syncAccountUser = () => setAccountUser(getAuthUser())
+    const handleAuthSessionChanged = () => {
+      syncAccountUser()
+      loadSellerApplication()
+    }
+
+    loadSellerApplication()
+    window.addEventListener(authSessionChanged, handleAuthSessionChanged)
+    window.addEventListener('storage', syncAccountUser)
+
+    return () => {
+      active = false
+      window.removeEventListener(authSessionChanged, handleAuthSessionChanged)
+      window.removeEventListener('storage', syncAccountUser)
+    }
+  }, [toastError])
 
   const handleSearch = event => {
   event.preventDefault()
@@ -109,31 +184,11 @@ export default function BuyerNavbar({ onSearch }) {
 
   return (
     <>
-      <div className="buyer-topbar">
-        <div className="buyer-topbar-inner">
-          <span>
-            Discover Local. Support Local. Shop Local.
-          </span>
-
-          <div className="buyer-topbar-links">
-            <Link to="/buyer">Buyer Home</Link>
-            <Link to="/buyer/orders">My Orders</Link>
-            <Link to="/seller">Seller Center</Link>
-            <Link to="/buyer/become-seller">Become a Seller</Link>
-          </div>
-        </div>
-      </div>
-
       <header className="buyer-header">
         <div className="buyer-header-main">
 
           <Link to="/buyer" className="buyer-brand">
-            <span className="buyer-brand-logo">A4</span>
-
-            <span className="buyer-brand-text">
-              <strong>ALT F4</strong>
-              <small>LOCAL MARKETPLACE</small>
-            </span>
+            <img className="buyer-brand-image" src="/images/tuklas_navy.png" alt="Tuklas" />
           </Link>
 
           <form
@@ -156,12 +211,15 @@ export default function BuyerNavbar({ onSearch }) {
           <div className="buyer-header-actions">
 
             <button
-              className="buyer-action-button"
+              className={`buyer-action-button ${location.pathname === '/buyer/wishlist' ? 'active' : ''}`}
               onClick={() => navigate('/buyer/wishlist')}
               aria-label="Wishlist"
               title="Wishlist"
             >
               <Heart size={21} />
+              {wishlistCount > 0 && (
+                <span className="buyer-cart-count">{wishlistCount}</span>
+              )}
             </button>
 
             <button
@@ -184,15 +242,10 @@ export default function BuyerNavbar({ onSearch }) {
                 }`}
                 onClick={() => setProfileOpen(!profileOpen)}
                 aria-expanded={profileOpen}
-                aria-label="Open profile menu"
+                aria-label={`Open profile menu for ${accountName}`}
               >
-                <span className="buyer-profile-avatar">
-                  <UserRound size={19} />
-                </span>
-
-                <span className="buyer-profile-name">
-                  My Account
-                </span>
+                <UserRound size={19} />
+                <span>My Account</span>
 
                 <ChevronDown
                   size={15}
@@ -204,55 +257,27 @@ export default function BuyerNavbar({ onSearch }) {
                 <div className="buyer-profile-dropdown">
                   <div className="buyer-dropdown-heading">
                     <span className="buyer-dropdown-avatar">
-                      <UserRound size={21} />
+                      {accountUser?.avatar_url
+                        ? <img src={accountUser.avatar_url} alt="" />
+                        : accountInitials || <UserRound size={19} />}
                     </span>
-
                     <div>
-                      <strong>Welcome, {firstName}!</strong>
-                      <small>Manage your account</small>
+                      <strong>{accountName}</strong>
+                      {accountUser?.email && <small>{accountUser.email}</small>}
                     </div>
                   </div>
 
                   <div className="buyer-dropdown-divider" />
 
-                  <Link
-                    to="/buyer/profile"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    <UserRound size={17} />
-                    My Profile
-                  </Link>
-
-                  <Link
-                    to="/buyer/orders"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    <Package size={17} />
-                    My Orders
-                  </Link>
-
-                  <Link
-                    to="/seller"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    Seller Center
-                  </Link>
-
-                  <Link
-                    to="/buyer/addresses"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    <MapPin size={17} />
-                    My Addresses
-                  </Link>
-
-                  <Link
-                    to="/buyer/wishlist"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    <Heart size={17} />
-                    My Wishlist
-                  </Link>
+                  {sellerStatusKnown && isSeller && (
+                    <Link
+                      to="/seller"
+                      onClick={() => setProfileOpen(false)}
+                    >
+                      <Store size={17} />
+                      Switch to Seller
+                    </Link>
+                  )}
 
                   <Link
                     to="/buyer/account"
@@ -260,14 +285,6 @@ export default function BuyerNavbar({ onSearch }) {
                   >
                     <Settings size={17} />
                     Account Settings
-                  </Link>
-
-                  <Link
-                    to="/buyer/become-seller"
-                    onClick={() => setProfileOpen(false)}
-                  >
-                    <Store size={17} />
-                    Become a Seller
                   </Link>
 
                   <div className="buyer-dropdown-divider" />
@@ -312,14 +329,6 @@ export default function BuyerNavbar({ onSearch }) {
             </Link>
 
             <Link
-              to="/buyer#buyer-categories"
-              className={`buyer-nav-link ${isCategoriesActive ? 'active' : ''}`}
-              aria-current={isCategoriesActive ? 'page' : undefined}
-            >
-              Categories
-            </Link>
-
-            <Link
               to="/buyer/products"
               className={`buyer-nav-link ${isProductsActive ? 'active' : ''}`}
               aria-current={isProductsActive ? 'page' : undefined}
@@ -328,34 +337,37 @@ export default function BuyerNavbar({ onSearch }) {
             </Link>
 
             <Link
-              to="/buyer#buyer-sellers"
-              className={`buyer-nav-link ${isSellersActive ? 'active' : ''}`}
-              aria-current={isSellersActive ? 'page' : undefined}
-            >
-              Local Sellers
-            </Link>
-
-            <Link
               to="/buyer/orders"
               className={`buyer-nav-link ${isOrdersActive ? 'active' : ''}`}
               aria-current={isOrdersActive ? 'page' : undefined}
             >
-              My Orders
+              Orders
             </Link>
 
             <Link
-              to="/buyer/become-seller"
-              className={`buyer-nav-link seller-link ${
-                location.pathname.startsWith('/buyer/become-seller') ? 'active' : ''
-              }`}
-              aria-current={
-                location.pathname.startsWith('/buyer/become-seller')
-                  ? 'page'
-                  : undefined
-              }
+              to="/buyer/messages"
+              className={`buyer-nav-link ${isMessagesActive ? 'active' : ''}`}
+              aria-current={isMessagesActive ? 'page' : undefined}
             >
-              Start Selling
+              <MessageCircle size={16} />
+              Messages
             </Link>
+
+            {!isSeller && (
+              <Link
+                to="/buyer/become-seller"
+                className={`buyer-nav-link seller-link ${
+                  location.pathname.startsWith('/buyer/become-seller') ? 'active' : ''
+                }`}
+                aria-current={
+                  location.pathname.startsWith('/buyer/become-seller')
+                    ? 'page'
+                    : undefined
+                }
+              >
+                Start Selling
+              </Link>
+            )}
           </nav>
         </div>
 
@@ -462,15 +474,8 @@ export default function BuyerNavbar({ onSearch }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="buyer-logout-modal-title"
-            aria-describedby="buyer-logout-modal-description"
           >
-            <span className="buyer-logout-modal-icon">
-              <LogOut size={22} />
-            </span>
-            <h2 id="buyer-logout-modal-title">Log out?</h2>
-            <p id="buyer-logout-modal-description">
-              Are you sure you want to log out of your account?
-            </p>
+            <h2 id="buyer-logout-modal-title">Are you sure you want to log out?</h2>
             {logoutError && <p className="buyer-logout-modal-error" role="alert">{logoutError}</p>}
             <div className="buyer-logout-modal-actions">
               <button
@@ -482,7 +487,7 @@ export default function BuyerNavbar({ onSearch }) {
                 }}
                 disabled={isLoggingOut}
               >
-                No, stay logged in
+                No
               </button>
               <button
                 type="button"
@@ -490,7 +495,7 @@ export default function BuyerNavbar({ onSearch }) {
                 onClick={handleLogout}
                 disabled={isLoggingOut}
               >
-                {isLoggingOut ? 'Logging out...' : 'Yes, log out'}
+                Yes
               </button>
             </div>
           </section>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#fff1df"/>
+  <path d="M25 31h34v28H25z" fill="#d59a59" stroke="#91633d" stroke-width="3"/>
+  <path d="M25 39h34M25 49h34m-23-18v28m12-28v28" stroke="#91633d" stroke-width="2.5"/>
+  <text x="88" y="35" fill="#805a37" font-family="Georgia,serif" font-size="17" font-weight="700">LOCAL HANDICRAFT</text>
+  <text x="89" y="56" fill="#805a37" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.5">MAKERS</text>
+</svg>

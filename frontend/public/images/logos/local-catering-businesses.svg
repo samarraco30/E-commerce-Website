@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#eaf3e6"/>
+  <path d="M23 45h38a19 19 0 0 1-38 0Z" fill="#fff" stroke="#5c8654" stroke-width="3"/>
+  <path d="M42 24v18m-8-12 8 8 8-8" fill="none" stroke="#5c8654" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  <text x="88" y="35" fill="#45683f" font-family="Georgia,serif" font-size="17" font-weight="700">LOCAL CATERING</text>
+  <text x="89" y="56" fill="#45683f" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.7">BUSINESSES</text>
+</svg>

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCart } from '../../context/useCart'
+import { useWishlist } from '../../context/useWishlist'
 import { requireLogin } from '../../utils/auth'
 import '../../styles/buyer/buyer-product-quickview.css'
 import {
@@ -13,7 +14,6 @@ import {
   Minus,
   Plus,
   ShoppingCart,
-  Zap,
   ChevronLeft,
   ChevronRight,
   CheckCircle
@@ -25,10 +25,10 @@ export default function ProductQuickView({
 }) {
   const navigate = useNavigate()
   const { addItem } = useCart()
+  const { isWishlisted, toggleProduct } = useWishlist()
 
   const [selectedImage, setSelectedImage] = useState(0)
   const [quantity, setQuantity] = useState(() => Math.max(1, Number(product?.details?.minimumOrder || 1)))
-  const [wishlisted, setWishlisted] = useState(false)
   const [added, setAdded] = useState(false)
   const [cartError, setCartError] = useState('')
   const [selectedVariations, setSelectedVariations] = useState({})
@@ -79,7 +79,7 @@ export default function ProductQuickView({
     )
   }
 
-  const addToCart = () => {
+  const addToCart = ({ goToCheckout = false } = {}) => {
     if (!requireLogin(navigate, `/buyer/products/${product.id}`)) return
     try {
       setCartError('')
@@ -91,7 +91,7 @@ export default function ProductQuickView({
         setCartError('That product variation combination is unavailable.')
         return
       }
-      addItem({
+      const wasAdded = addItem({
         ...product,
         price,
         stock,
@@ -99,43 +99,31 @@ export default function ProductQuickView({
         variationImageIndex: selectedCombination?.imageIndex ?? null,
         variantSku: selectedCombination?.sku ?? null,
         selectedVariations: selectedOptions
-      }, quantity)
+      }, quantity, { showNotice: !goToCheckout })
+      if (!wasAdded) {
+        setCartError('Sign in before adding this product to your cart.')
+        return
+      }
       setAdded(true)
+      if (goToCheckout) {
+        onClose()
+        navigate('/buyer/cart', {
+          state: {
+            checkoutDetailsOpen: true,
+            openCheckoutForm: true,
+            selectedCartKeys: [
+              `${product.id}:${JSON.stringify(selectedOptions)}`
+            ]
+          }
+        })
+      }
     } catch (error) {
       setCartError(error.message)
     }
   }
 
-  const buyNow = () => {
-    if (!requireLogin(navigate, `/buyer/products/${product.id}`)) return
-    try {
-      if ((product.variations || []).some(variation => !selectedVariations[variation.name])) {
-        setCartError('Choose an option for each product variation.')
-        return
-      }
-      if (product.variationCombinations?.length && !selectedCombination) {
-        setCartError('That product variation combination is unavailable.')
-        return
-      }
-      addItem({
-        ...product,
-        price,
-        stock,
-        image: images[activeImageIndex] || images[0],
-        variationImageIndex: selectedCombination?.imageIndex ?? null,
-        variantSku: selectedCombination?.sku ?? null,
-        selectedVariations: selectedOptions
-      }, quantity, { showNotice: false })
-      onClose()
-      navigate('/buyer/checkout')
-    } catch (error) {
-      setCartError(error.message)
-    }
-  }
-
-  const toggleWishlist = () => {
-    setWishlisted(current => !current)
-  }
+  const wishlisted = isWishlisted(product?.id)
+  const toggleWishlist = () => toggleProduct(product)
 
   return (
     <div
@@ -401,20 +389,20 @@ export default function ProductQuickView({
 
             <div className="buyer-quickview-actions">
               <button
+                type="button"
                 className="buyer-quickview-add"
-                onClick={addToCart}
+                onClick={() => addToCart()}
                 disabled={stock <= 0 || maximumOrder < minimumOrder}
               >
                 <ShoppingCart size={17} />
                 Add to Cart
               </button>
-
               <button
+                type="button"
                 className="buyer-quickview-buy"
-                onClick={buyNow}
+                onClick={() => addToCart({ goToCheckout: true })}
                 disabled={stock <= 0 || maximumOrder < minimumOrder}
               >
-                <Zap size={17} />
                 Buy Now
               </button>
             </div>

@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\RefundTransaction;
 use App\Models\SellerApplication;
 use App\Models\SellerProduct;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
 
 class AdminDashboardTest extends TestCase
@@ -53,8 +55,13 @@ class AdminDashboardTest extends TestCase
             'email' => $buyer->email,
             'phone' => '09123456789',
             'address' => '12 Market Road',
-            'barangay' => 'Poblacion',
-            'city' => 'Sta. Maria',
+            'barangay' => 'Bagbaguin',
+            'city' => 'Santa Maria',
+            'country' => 'Philippines',
+            'regionCode' => '0300000000',
+            'provinceCode' => '0301400000',
+            'cityMunicipalityCode' => '0301423000',
+            'barangayCode' => '0301423001',
             'postalCode' => '3022',
         ];
     }
@@ -171,6 +178,8 @@ class AdminDashboardTest extends TestCase
 
     public function test_platform_settings_control_buyer_verification_returns_and_shipping(): void
     {
+        $this->assertSame(0, Artisan::call('psgc:sync'), Artisan::output());
+
         $admin = $this->admin();
         $buyer = User::factory()->create();
         $seller = User::factory()->create();
@@ -199,11 +208,14 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.0.shippingFee', 25);
         $orderNumber = $created->json('data.0.id');
         $order = Order::query()->where('order_number', $orderNumber)->firstOrFail();
-        $order->update(['status' => 'Delivered']);
+        $order->update(['status' => 'Delivered', 'payment_status' => 'paid']);
 
         $return = $this->postJson("/api/orders/{$orderNumber}/returns", [
-            'reason' => 'Damaged item',
+            'reason' => 'Damaged item received',
             'description' => 'The item arrived damaged and cannot be used.',
+            'refundType' => 'full',
+            'resolutionType' => 'return_and_refund',
+            'refundDestination' => 'Verified manual refund destination',
         ])->assertCreated()->assertJsonPath('data.status', 'pending');
 
         $adminReturn = $this->actingAs($admin, 'sanctum')
@@ -217,13 +229,50 @@ class AdminDashboardTest extends TestCase
         ])->assertOk();
         $this->patchJson("/api/admin/returns/{$requestId}", [
             'status' => 'approved',
-            'adminNote' => 'Return approved. Refund must be arranged separately.',
+            'adminNote' => 'Return approved for manual COD refund review.',
         ])->assertOk();
 
         $this->actingAs($buyer, 'sanctum')->getJson('/api/orders')
             ->assertOk()
             ->assertJsonPath('data.0.returnRequest.status', 'approved')
-            ->assertJsonPath('data.0.returnRequest.adminNote', 'Return approved. Refund must be arranged separately.');
+            ->assertJsonPath('data.0.returnRequest.adminNote', 'Return approved for manual COD refund review.')
+            ->assertJsonPath('data.0.returnRequest.refundStatus', 'approved');
+
+        $refundId = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/refunds?status=approved')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.paymentMethod', 'Cash on delivery')
+            ->json('data.data.0.id');
+        $this->patchJson("/api/admin/refunds/{$refundId}", [
+            'status' => 'processing',
+            'note' => 'The manual transfer is being arranged.',
+        ])->assertOk()->assertJsonPath('data.status', 'processing');
+        $this->patchJson("/api/admin/refunds/{$refundId}", [
+            'status' => 'refunded',
+            'referenceNumber' => 'COD-REF-001',
+            'verified' => true,
+            'note' => 'Manual transfer verified against the bank confirmation.',
+        ])->assertOk()->assertJsonPath('data.status', 'refunded');
+        $this->getJson('/api/admin/refunds?status=refunded')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.history.0.action', 'approved')
+            ->assertJsonPath('data.data.0.history.1.action', 'processing')
+            ->assertJsonPath('data.data.0.history.2.action', 'refunded');
+
+        $gcashOrder = $this->order($buyer, $application);
+        $gcashOrder->update(['payment_method' => 'GCash', 'payment_status' => 'paid']);
+        $gcashRefund = RefundTransaction::create([
+            'order_id' => $gcashOrder->id,
+            'payment_method' => 'GCash',
+            'amount' => 160,
+            'status' => 'processing',
+            'idempotency_key' => 'test-gcash-refund-'.$gcashOrder->id,
+        ]);
+        $this->patchJson("/api/admin/refunds/{$gcashRefund->id}", [
+            'status' => 'refunded',
+            'referenceNumber' => 'HITPAY-REF-001',
+            'note' => 'Attempting a direct completion.',
+        ])->assertStatus(409);
 
         $this->assertSame(1, $return->json('data.id'));
     }

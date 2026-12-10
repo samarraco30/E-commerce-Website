@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">Local roast ground coffee pouch</title>
+  <desc id="description">Illustrated deep-brown coffee pouch with a copper label beside a steaming ceramic cup and roasted coffee beans on a soft terracotta background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#f5e4d7"/>
+      <stop offset="1" stop-color="#e4b79a"/>
+    </linearGradient>
+    <linearGradient id="bag" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#60402e"/>
+      <stop offset="1" stop-color="#2e211b"/>
+    </linearGradient>
+    <linearGradient id="coffee" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#b27443"/>
+      <stop offset="1" stop-color="#684029"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="900" rx="38" fill="url(#bg)"/>
+  <circle cx="930" cy="186" r="126" fill="#f2d5bf" opacity=".9"/>
+  <path d="M100 698c170-79 292-83 438-28 151 56 334 65 560-23" fill="none" stroke="#b37c5c" stroke-width="5" opacity=".38"/>
+  <ellipse cx="528" cy="733" rx="221" ry="31" fill="#603d2c" opacity=".18"/>
+  <path d="M411 213h237l24 58-19 376c-2 43-34 70-76 70H480c-42 0-74-27-76-70l-19-376z" fill="url(#bag)" stroke="#35261d" stroke-width="8"/>
+  <path d="M411 213h237l24 58c-78 27-209 27-285 0z" fill="#8d6040"/>
+  <path d="M433 373h194v243H433z" fill="#c8874e" rx="12"/>
+  <path d="M451 391h158v207H451z" fill="#f4e3c9"/>
+  <text x="530" y="431" fill="#805237" font-family="Arial,sans-serif" font-size="20" font-weight="700" text-anchor="middle" letter-spacing="4">SMALL BATCH</text>
+  <text x="530" y="482" fill="#432c20" font-family="Georgia,serif" font-size="39" font-weight="700" text-anchor="middle">GROUND</text>
+  <text x="530" y="527" fill="#432c20" font-family="Georgia,serif" font-size="39" font-weight="700" text-anchor="middle">COFFEE</text>
+  <path d="M479 557h102" stroke="#ba895d" stroke-width="3"/>
+  <text x="530" y="584" fill="#805237" font-family="Arial,sans-serif" font-size="18" text-anchor="middle" letter-spacing="3">RICH &amp; AROMATIC</text>
+  <text x="530" y="666" fill="#f4e3c9" font-family="Arial,sans-serif" font-size="22" font-weight="700" text-anchor="middle">250 G POUCH</text>
+  <ellipse cx="849" cy="638" rx="132" ry="36" fill="#d5c1a8"/>
+  <path d="M745 555h206l-19 135c-4 38-35 62-83 62s-79-24-83-62z" fill="#faf2e7" stroke="#dfd0be" stroke-width="8"/>
+  <ellipse cx="848" cy="555" rx="103" ry="27" fill="#fdf8f0" stroke="#dfd0be" stroke-width="8"/>
+  <ellipse cx="848" cy="557" rx="78" ry="18" fill="url(#coffee)"/>
+  <path d="M950 584c88-22 98 99 3 100" fill="none" stroke="#faf2e7" stroke-width="22"/>
+  <path d="M809 503c-24-32 19-44-2-75m54 74c-22-29 17-44-3-69" fill="none" stroke="#fff9ee" stroke-linecap="round" stroke-width="8" opacity=".8"/>
+  <g fill="#5a3323">
+    <ellipse cx="992" cy="713" rx="24" ry="13" transform="rotate(32 992 713)"/>
+    <path d="M978 704q14 10 29 18" fill="none" stroke="#d8a16c" stroke-width="3"/>
+    <ellipse cx="1047" cy="683" rx="24" ry="13" transform="rotate(-28 1047 683)"/>
+    <path d="M1034 675q13 10 27 17" fill="none" stroke="#d8a16c" stroke-width="3"/>
+    <ellipse cx="1018" cy="747" rx="24" ry="13" transform="rotate(8 1018 747)"/>
+    <path d="M1004 747q14-5 28 1" fill="none" stroke="#d8a16c" stroke-width="3"/>
+  </g>
+  <text x="84" y="105" fill="#81543a" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5">SLOW MORNING, GOOD COFFEE</text>
+</svg>

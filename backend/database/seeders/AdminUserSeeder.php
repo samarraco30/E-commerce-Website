@@ -31,6 +31,7 @@ class AdminUserSeeder extends Seeder
                 'name' => 'Administrator',
                 'email' => $email,
                 'password' => $password,
+                'email_verified_at' => now(),
                 'is_admin' => true,
             ])->save();
         });

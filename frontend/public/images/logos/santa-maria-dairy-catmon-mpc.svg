@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#e7f2ff"/>
+  <path d="M42 19c-8 12-15 20-15 29a15 15 0 0 0 30 0c0-9-7-17-15-29Z" fill="#fff" stroke="#4484bd" stroke-width="3"/>
+  <path d="M34 48c1 5 4 8 9 9" fill="none" stroke="#78b8df" stroke-linecap="round" stroke-width="3"/>
+  <text x="88" y="34" fill="#245887" font-family="Georgia,serif" font-size="16" font-weight="700">SANTA MARIA DAIRY</text>
+  <text x="89" y="55" fill="#245887" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.5">CATMON MPC</text>
+</svg>

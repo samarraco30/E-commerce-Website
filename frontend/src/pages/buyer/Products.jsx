@@ -1,11 +1,14 @@
 
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, SlidersHorizontal, X } from 'lucide-react'
-import products from '../../data/products'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { SlidersHorizontal } from 'lucide-react'
 import ProductCard from '../../components/buyer/ProductCard'
-import { requireLogin } from '../../utils/auth'
 import api from '../../services/api'
+import { useToast } from '../../context/ToastContext'
+import EmptyState from '../../components/common/EmptyState'
+import Alert from '../../components/common/Alert'
+import { normalizeMarketplaceProduct } from '../../utils/productImages'
+import { useWishlist } from '../../context/useWishlist'
 import '../../styles/buyer/buyer-products.css'
 import '../seller/seller.css'
 
@@ -19,68 +22,61 @@ const categories = [
   'Pasalubong'
 ]
 
+const sortOptions = [
+  { value: 'recommended', label: 'Recommended' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'popular', label: 'Most Popular' },
+  { value: 'price-low', label: 'Price ↑', ariaLabel: 'Price: Low to High' },
+  { value: 'price-high', label: 'Price ↓', ariaLabel: 'Price: High to Low' }
+]
+
 export default function Products({ searchTerm = '' }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { error: toastError } = useToast()
 
   const [category, setCategory] = useState('All')
   const [sortBy, setSortBy] = useState('recommended')
   const [minPrice, setMinPrice] = useState('')
   const [maxPrice, setMaxPrice] = useState('')
-  const [wishlist, setWishlist] = useState([])
+  const [appliedMinPrice, setAppliedMinPrice] = useState('')
+  const [appliedMaxPrice, setAppliedMaxPrice] = useState('')
+  const { productIds: wishlist, toggleProduct } = useWishlist()
   const [sellerProducts, setSellerProducts] = useState([])
   const [sellerProductsError, setSellerProductsError] = useState('')
-  const [vouchers, setVouchers] = useState([])
-  const [vouchersLoading, setVouchersLoading] = useState(true)
-  const [voucherError, setVoucherError] = useState('')
-  const [voucherNotice, setVoucherNotice] = useState('')
+  const [sellerProductsLoading, setSellerProductsLoading] = useState(true)
 
-  const [localSearch, setLocalSearch] = useState(() => searchParams.get('q') || '')
+  const localSearch = searchParams.get('q') || ''
 
   const activeSearch = searchTerm || localSearch
 
   useEffect(() => {
+    let active = true
     api.get('/marketplace/products')
       .then(({ data }) => {
-        setSellerProducts(data.data.map(product => ({
-          ...product,
-          images: product.images?.length ? product.images : [product.imageUrl],
-          image: product.imageUrl || product.images?.[0],
-          unit: product.unit || 'per item'
-        })))
-      })
-      .catch(requestError => {
-        setSellerProductsError(
-          requestError.response?.data?.message ||
-          'Seller listings could not be loaded. Please refresh to try again.'
-        )
-      })
-  }, [])
-
-  useEffect(() => {
-    let active = true
-    api.get('/buyer/vouchers')
-      .then(({ data }) => {
-        if (active) setVouchers(data.data)
+        if (!active) return
+        setSellerProducts(data.data.map(normalizeMarketplaceProduct))
       })
       .catch(requestError => {
         if (active) {
-          setVoucherError(requestError.response?.status === 401
-            ? 'Sign in to claim seller vouchers.'
-            : requestError.response?.data?.message || 'Seller vouchers could not be loaded.')
+          const message =
+            requestError.response?.data?.message ||
+            'Seller listings could not be loaded. Please refresh to try again.'
+          setSellerProductsError(message)
+          toastError('Unable to load listings', message)
         }
       })
       .finally(() => {
-        if (active) setVouchersLoading(false)
+        if (active) setSellerProductsLoading(false)
       })
 
     return () => {
       active = false
     }
-  }, [])
+  }, [toastError])
 
   const filteredProducts = useMemo(() => {
-    let result = [...products, ...sellerProducts].filter(product => {
+    let result = sellerProducts.filter(product => {
       const keyword = activeSearch.toLowerCase()
 
       const matchesSearch =
@@ -93,10 +89,10 @@ export default function Products({ searchTerm = '' }) {
         category === 'All' || product.category === category
 
       const matchesMin =
-        minPrice === '' || product.price >= Number(minPrice)
+        appliedMinPrice === '' || product.price >= Number(appliedMinPrice)
 
       const matchesMax =
-        maxPrice === '' || product.price <= Number(maxPrice)
+        appliedMaxPrice === '' || product.price <= Number(appliedMaxPrice)
 
       return (
         matchesSearch &&
@@ -120,29 +116,15 @@ export default function Products({ searchTerm = '' }) {
     }
 
     return result
-  }, [activeSearch, category, minPrice, maxPrice, sortBy, sellerProducts])
-
-  const handleSearch = event => {
-    event.preventDefault()
-    setSearchParams(localSearch.trim()
-      ? { q: localSearch.trim() }
-      : {})
-  }
-
-  const toggleWishlist = productId => {
-    setWishlist(current =>
-      current.includes(productId)
-        ? current.filter(id => id !== productId)
-        : [...current, productId]
-    )
-  }
+  }, [activeSearch, category, appliedMinPrice, appliedMaxPrice, sortBy, sellerProducts])
 
   const clearFilters = () => {
     setCategory('All')
     setMinPrice('')
     setMaxPrice('')
+    setAppliedMinPrice('')
+    setAppliedMaxPrice('')
     setSortBy('recommended')
-    setLocalSearch('')
     setSearchParams({})
   }
 
@@ -150,30 +132,11 @@ export default function Products({ searchTerm = '' }) {
     navigate(`/buyer/products/${product.id}`)
   }
 
-  const claimVoucher = async voucher => {
-    if (!requireLogin(navigate, '/buyer/products')) return
-    setVoucherError('')
-    setVoucherNotice('')
-    try {
-      await api.post(`/buyer/vouchers/${voucher.id}/claim`)
-      setVouchers(current => current.map(item => item.id === voucher.id ? { ...item, claimed: true } : item))
-      setVoucherNotice(`${voucher.name || voucher.code} claimed. It will be applied automatically at checkout when eligible.`)
-    } catch (requestError) {
-      setVoucherError(requestError.response?.data?.message || 'This voucher could not be claimed.')
-    }
-  }
-
-  const formatVoucher = voucher => {
-    if (voucher.type === 'fixed_amount') return `₱${Number(voucher.amount).toLocaleString('en-PH')} off`
-    if (voucher.type === 'minimum_spend') return `₱${Number(voucher.amount).toLocaleString('en-PH')} off when you spend ₱${Number(voucher.minimumSpend).toLocaleString('en-PH')}`
-    return `${Number(voucher.percentage).toLocaleString('en-PH')}% off`
-  }
-
   return (
     <div className="buyer-products-page">
       <div className="buyer-products-heading">
         <div>
-          <span className="buyer-eyebrow">ALT F4 MARKETPLACE</span>
+          <span className="buyer-eyebrow">TUKLAS MARKETPLACE</span>
           <h1>Explore Products</h1>
           <p>
             Discover products offered by local businesses in
@@ -181,51 +144,6 @@ export default function Products({ searchTerm = '' }) {
           </p>
         </div>
       </div>
-
-      <form className="buyer-products-search" onSubmit={handleSearch}>
-        <Search size={19} />
-
-        <input
-          type="search"
-          value={localSearch}
-          onChange={event => setLocalSearch(event.target.value)}
-          placeholder="Search products, categories, or sellers..."
-        />
-
-        <button type="submit">Search</button>
-      </form>
-
-      <section className="buyer-vouchers" aria-labelledby="buyer-vouchers-title">
-        <div className="buyer-vouchers-heading">
-          <div>
-            <span className="buyer-eyebrow">CLAIM BEFORE CHECKOUT</span>
-            <h2 id="buyer-vouchers-title">Seller vouchers</h2>
-            <p>Claim a voucher and we’ll apply the best eligible claimed voucher automatically at checkout. You can also enter another code there.</p>
-          </div>
-        </div>
-        {voucherError && <p className="buyer-voucher-message" role="alert">
-          {voucherError === 'Sign in to claim seller vouchers.'
-            ? <> <Link to="/login" state={{ from: '/buyer/products' }}>Sign in</Link> to view and claim seller vouchers.</>
-            : voucherError}
-        </p>}
-        {voucherNotice && <p className="buyer-voucher-message buyer-voucher-success" role="status">{voucherNotice}</p>}
-        {vouchersLoading ? <p className="buyer-voucher-empty">Loading vouchers...</p> : vouchers.length ? (
-          <div className="buyer-voucher-list">
-            {vouchers.map(voucher => (
-              <article className="buyer-voucher-card" key={voucher.id}>
-                <div>
-                  <strong>{voucher.name || voucher.code}</strong>
-                  <span>{formatVoucher(voucher)} · {voucher.shop}</span>
-                  <small>Code: {voucher.code}{voucher.endsAt ? ` · Ends ${new Date(voucher.endsAt).toLocaleDateString()}` : ''}</small>
-                </div>
-                <button type="button" disabled={voucher.claimed} onClick={() => claimVoucher(voucher)}>
-                  {voucher.claimed ? 'Claimed' : 'Claim voucher'}
-                </button>
-              </article>
-            ))}
-          </div>
-        ) : !voucherError ? <p className="buyer-voucher-empty">No seller vouchers are available right now.</p> : null}
-      </section>
 
       <div className="buyer-products-content">
         <aside className="buyer-filter-sidebar">
@@ -235,15 +153,16 @@ export default function Products({ searchTerm = '' }) {
               Filters
             </h3>
 
-            <button onClick={clearFilters}>Clear all</button>
+            <button type="button" onClick={clearFilters}>Clear all</button>
           </div>
 
-          <div className="buyer-filter-group">
+          <div className="buyer-filter-group buyer-category-filter-group">
             <h4>Categories</h4>
 
             {categories.map(item => (
               <button
                 key={item}
+                type="button"
                 className={
                   category === item ? 'selected' : ''
                 }
@@ -278,8 +197,12 @@ export default function Products({ searchTerm = '' }) {
             </div>
 
             <button
+              type="button"
               className="buyer-apply-filter"
-              onClick={() => {}}
+              onClick={() => {
+                setAppliedMinPrice(minPrice)
+                setAppliedMaxPrice(maxPrice)
+              }}
             >
               Apply Price
             </button>
@@ -297,59 +220,62 @@ export default function Products({ searchTerm = '' }) {
                     : category}
               </h2>
 
-              <p>{filteredProducts.length} products found</p>
+              <p aria-live="polite">{filteredProducts.length} products found</p>
             </div>
 
-            <label className="buyer-sort-control">
-              Sort by:
-
-              <select
-                value={sortBy}
-                onChange={event => setSortBy(event.target.value)}
-              >
-                <option value="recommended">Recommended</option>
-                <option value="newest">Newest</option>
-                <option value="popular">Most Popular</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-              </select>
-            </label>
+            <div className="buyer-sort-options" role="group" aria-label="Sort products">
+              {sortOptions.map(option => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={sortBy === option.value ? 'selected' : ''}
+                  aria-label={option.ariaLabel || option.label}
+                  aria-pressed={sortBy === option.value}
+                  onClick={() => setSortBy(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {sellerProductsError && <p className="seller-alert" role="alert">{sellerProductsError}</p>}
-
-          {filteredProducts.length > 0 ? (
+          {sellerProductsLoading ? (
+            <div className="skeleton-grid" aria-label="Loading products">
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="skeleton-card">
+                  <div className="skeleton-image" />
+                  <div className="skeleton-text title" />
+                  <div className="skeleton-text body" />
+                  <div className="skeleton-text body" style={{ width: '55%' }} />
+                </div>
+              ))}
+            </div>
+          ) : sellerProductsError ? (
+            <Alert type="error" title="Unable to load listings">
+              {sellerProductsError}
+            </Alert>
+          ) : filteredProducts.length > 0 ? (
             <div className="buyer-product-grid">
               {filteredProducts.map(product => (
                 <ProductCard
                   key={product.id}
                   product={product}
                   wishlist={wishlist}
-                  onToggleWishlist={toggleWishlist}
+                  onToggleWishlist={toggleProduct}
                   onQuickView={openProduct}
                 />
               ))}
             </div>
           ) : (
-            <div className="buyer-empty-products">
-              <Search size={30} />
-
-              <h3>No products found</h3>
-
-              <p>
-                Try another keyword or adjust your filters.
-              </p>
-
-              <button onClick={clearFilters}>
-                <X size={15} />
-                Clear Filters
-              </button>
-            </div>
+            <EmptyState
+              kind="products"
+              title="No products found"
+              message="Try another keyword or adjust your filters."
+              action={clearFilters}
+              actionLabel="Clear Filters"
+            />
           )}
 
-          <p className="buyer-demo-note">
-            Marketplace listings include approved seller products and sample products.
-          </p>
             </section>
           </div>
     </div>

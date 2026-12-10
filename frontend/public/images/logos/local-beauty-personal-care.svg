@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#f8eaf0"/>
+  <path d="M34 31h16l4 8v22H30V39l4-8Zm4-8h8v8h-8z" fill="#d78fac" stroke="#985d77" stroke-linejoin="round" stroke-width="2.5"/>
+  <path d="M35 46h14" stroke="#fff1f6" stroke-linecap="round" stroke-width="3"/>
+  <text x="88" y="35" fill="#8b5770" font-family="Georgia,serif" font-size="16" font-weight="700">LOCAL BEAUTY</text>
+  <text x="89" y="56" fill="#8b5770" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.4">&amp; PERSONAL CARE</text>
+</svg>

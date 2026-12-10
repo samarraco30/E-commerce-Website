@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
-import { CheckCircle2, ShoppingCart, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { CartContext } from './cart-context'
+import { useToast } from './ToastContext'
 import api from '../services/api'
 import {
   getAuthSessionChangedEventName,
@@ -50,13 +49,13 @@ function getImage(product) {
 
 export function CartProvider({ children }) {
   const navigate = useNavigate()
+  const { success: toastSuccess } = useToast()
   const [userId, setUserId] = useState(() => getAuthUser()?.id ?? null)
   const userIdRef = useRef(userId)
   const [items, setItems] = useState(() => readCart(userId))
   const [orders, setOrders] = useState([])
   const [ordersLoading, setOrdersLoading] = useState(() => getAuthUser()?.id != null)
   const [ordersError, setOrdersError] = useState('')
-  const [cartNotice, setCartNotice] = useState(null)
 
   const refreshOrders = useCallback(async () => {
     if (userId == null || !hasAuthToken()) {
@@ -143,7 +142,6 @@ export function CartProvider({ children }) {
       setOrders([])
       setOrdersLoading(nextUserId != null)
       setOrdersError('')
-      setCartNotice(null)
     }
 
     const syncCart = event => {
@@ -168,12 +166,6 @@ export function CartProvider({ children }) {
       window.removeEventListener('storage', syncCart)
     }
   }, [])
-
-  useEffect(() => {
-    if (!cartNotice) return undefined
-    const timeout = window.setTimeout(() => setCartNotice(null), 3200)
-    return () => window.clearTimeout(timeout)
-  }, [cartNotice])
 
   const addItems = useCallback((entries, { showNotice = true } = {}) => {
     if (!hasAuthToken() || userId == null) return false
@@ -280,15 +272,19 @@ export function CartProvider({ children }) {
     })
 
     const firstProduct = entries[0].product
-    setCartNotice(showNotice
-      ? {
-          id: `${firstProduct.id}-${Date.now()}`,
-          name: totalAdded > 1 ? `${totalAdded} items added` : firstProduct.name
-        }
-      : null)
+    if (showNotice) {
+      toastSuccess(
+        'Added to cart',
+        totalAdded > 1
+          ? `${totalAdded} items were added to your cart.`
+          : `${firstProduct.name} was added to your cart.`,
+        undefined,
+        { label: 'View cart', onClick: () => navigate('/buyer/cart') }
+      )
+    }
     setItems(nextItems)
     return true
-  }, [items, userId])
+  }, [items, navigate, toastSuccess, userId])
 
   const addItem = useCallback((product, quantity = 1, options) => (
     addItems([{ product, quantity }], options)
@@ -313,6 +309,13 @@ export function CartProvider({ children }) {
     setItems(current => current.filter(item => (item.cartKey || `${item.id}:[]`) !== cartKey))
   }
 
+  const removeItems = useCallback(cartKeys => {
+    const keysToRemove = new Set(cartKeys)
+    setItems(current => current.filter(item => (
+      !keysToRemove.has(item.cartKey || `${item.id}:[]`)
+    )))
+  }, [])
+
   const clearCart = () => setItems([])
 
   const updateOrderStatus = useCallback(async (orderId, nextStatus) => {
@@ -326,8 +329,6 @@ export function CartProvider({ children }) {
     setOrdersError('')
   }, [userId])
 
-  const dismissCartNotice = () => setCartNotice(null)
-
   const value = useMemo(() => ({
     items,
     orders,
@@ -339,51 +340,15 @@ export function CartProvider({ children }) {
     addItems,
     updateQuantity,
     removeItem,
+    removeItems,
     clearCart,
     refreshOrders,
-    updateOrderStatus,
-    dismissCartNotice
-  }), [items, orders, ordersLoading, ordersError, addItem, addItems, updateQuantity, refreshOrders, updateOrderStatus])
+    updateOrderStatus
+  }), [items, orders, ordersLoading, ordersError, addItem, addItems, updateQuantity, removeItems, refreshOrders, updateOrderStatus])
 
   return (
     <CartContext.Provider value={value}>
       {children}
-      <AnimatePresence>
-        {cartNotice && (
-          <motion.aside
-            className="buyer-cart-toast"
-            role="status"
-            aria-live="polite"
-            initial={{ opacity: 0, x: 30, y: -8 }}
-            animate={{ opacity: 1, x: 0, y: 0 }}
-            exit={{ opacity: 0, x: 25 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-          >
-            <span className="buyer-cart-toast-icon">
-              <CheckCircle2 size={20} />
-            </span>
-            <span className="buyer-cart-toast-copy">
-              <strong>Added to your cart</strong>
-              <small>{cartNotice.name}</small>
-            </span>
-            <button type="button" onClick={() => {
-              dismissCartNotice()
-              navigate('/buyer/cart')
-            }}>
-              <ShoppingCart size={15} />
-              View cart
-            </button>
-            <button
-              type="button"
-              className="buyer-cart-toast-dismiss"
-              onClick={dismissCartNotice}
-              aria-label="Dismiss cart confirmation"
-            >
-              <X size={16} />
-            </button>
-          </motion.aside>
-        )}
-      </AnimatePresence>
     </CartContext.Provider>
   )
 }

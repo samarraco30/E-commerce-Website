@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Models\Order;
 use App\Models\ProductReview;
 use App\Models\SellerApplication;
+use App\Models\SellerDiscount;
 use App\Models\SellerProduct;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -16,9 +18,49 @@ class SellerSuiteTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $now = now();
+        DB::table('regions')->insert([
+            'code' => '0300000000',
+            'name' => 'Region 3',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('provinces')->insert([
+            'code' => '0308000000',
+            'region_code' => '0300000000',
+            'name' => 'Bulacan',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('cities_municipalities')->insert([
+            'code' => '0308600000',
+            'region_code' => '0300000000',
+            'province_code' => '0308000000',
+            'name' => 'Sta. Maria',
+            'type' => 'municipality',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('barangays')->insert([
+            'code' => '0308600001',
+            'city_municipality_code' => '0308600000',
+            'name' => 'Poblacion',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
     public function test_public_product_reviews_are_visible_only_for_listed_products(): void
     {
-        $buyer = User::factory()->create(['name' => 'Local Buyer']);
+        $buyer = User::factory()->create(['name' => 'Kael Reyes']);
         [, $application, $product] = $this->sellerWithProduct();
         $order = Order::create([
             'order_number' => 'AFREVIEWTEST01',
@@ -41,7 +83,7 @@ class SellerSuiteTest extends TestCase
 
         $this->getJson("/api/marketplace/products/seller-{$product->id}/reviews")
             ->assertOk()
-            ->assertJsonPath('data.0.buyer', 'Verified buyer')
+            ->assertJsonPath('data.0.buyer', 'K*** R****')
             ->assertJsonPath('data.0.rating', 5)
             ->assertJsonPath('data.0.body', 'The produce arrived fresh and carefully packed.');
 
@@ -58,7 +100,11 @@ class SellerSuiteTest extends TestCase
             'shop_name' => 'Sta Maria Farm Shop',
             'category' => 'Agricultural Products',
             'status' => 'approved',
-            'application_data' => ['shopName' => 'Sta Maria Farm Shop'],
+            'application_data' => [
+                'shopName' => 'Sta Maria Farm Shop',
+                'pickupCity' => 'Sta. Maria',
+                'pickupProvince' => 'Bulacan',
+            ],
         ]);
         $product = SellerProduct::create([
             'seller_application_id' => $application->id,
@@ -84,6 +130,11 @@ class SellerSuiteTest extends TestCase
             'address' => '12 Market Road',
             'barangay' => 'Poblacion',
             'city' => 'Sta. Maria',
+            'country' => 'Philippines',
+            'regionCode' => '0300000000',
+            'provinceCode' => '0308000000',
+            'cityMunicipalityCode' => '0308600000',
+            'barangayCode' => '0308600001',
             'postalCode' => '3022',
         ];
     }
@@ -201,7 +252,7 @@ class SellerSuiteTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data', null);
 
-        $voucherId = \App\Models\SellerDiscount::query()->where('code', 'THANK10')->value('id');
+        $voucherId = SellerDiscount::query()->where('code', 'THANK10')->value('id');
         $this->postJson("/api/buyer/vouchers/{$voucherId}/claim")
             ->assertCreated();
         $this->getJson('/api/buyer/vouchers')
@@ -288,6 +339,45 @@ class SellerSuiteTest extends TestCase
         ]);
     }
 
+    public function test_only_sellers_with_a_sta_maria_bulacan_pickup_location_can_promote(): void
+    {
+        [$seller, $application] = $this->sellerWithProduct();
+        $application->update([
+            'application_data' => [
+                'pickupCity' => 'Marilao',
+                'pickupProvince' => 'Bulacan',
+            ],
+        ]);
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/seller/discounts')
+            ->assertOk()
+            ->assertJsonPath('promotionEligible', false);
+
+        $this->postJson('/api/seller/discounts', [
+            'name' => 'Not allowed',
+            'code' => 'NOTLOCAL',
+            'type' => 'percentage',
+            'percentage' => 10,
+        ])->assertForbidden();
+
+        $application->update([
+            'application_data' => [
+                'pickupCity' => 'Santa Maria',
+                'pickupProvince' => 'Bulacan',
+            ],
+        ]);
+        $this->getJson('/api/seller/discounts')
+            ->assertOk()
+            ->assertJsonPath('promotionEligible', true);
+        $this->postJson('/api/seller/discounts', [
+            'name' => 'Sta Maria offer',
+            'code' => 'LOCAL10',
+            'type' => 'percentage',
+            'percentage' => 10,
+        ])->assertCreated();
+    }
+
     public function test_buyers_can_review_delivered_items_and_sellers_can_respond(): void
     {
         [$seller, $application, $product] = $this->sellerWithProduct();
@@ -314,7 +404,7 @@ class SellerSuiteTest extends TestCase
             ])
             ->assertCreated();
 
-        $reviewId = \App\Models\ProductReview::firstOrFail()->id;
+        $reviewId = ProductReview::firstOrFail()->id;
         $this->actingAs($seller, 'sanctum')
             ->getJson('/api/seller/reviews')
             ->assertOk()
@@ -363,6 +453,7 @@ class SellerSuiteTest extends TestCase
                 'pickupAddress' => '12 Market Road',
                 'pickupBarangay' => 'Poblacion',
                 'pickupCity' => 'Sta. Maria',
+                'pickupProvince' => 'Bulacan',
                 'shippingFee' => 35,
                 'payoutAccountName' => 'Farm Owner',
                 'payoutBank' => 'Example Bank',
@@ -460,6 +551,7 @@ class SellerSuiteTest extends TestCase
                 'price' => 80,
                 'unit' => 'per tray',
                 'stock' => 0,
+                'criticalStockLevel' => 8,
                 'variations' => [
                     ['name' => 'Size', 'options' => ['Small', 'Large']],
                     ['name' => 'Color', 'options' => ['White', 'Brown']],
@@ -478,9 +570,15 @@ class SellerSuiteTest extends TestCase
             ])
             ->assertCreated()
             ->assertJsonPath('data.stock', 8)
+            ->assertJsonPath('data.criticalStockLevel', 8)
             ->assertJsonPath('data.subcategory', 'Eggs')
             ->assertJsonPath('data.variationCombinations.2.price', 120)
             ->assertJsonPath('data.details.originBarangay', 'Poblacion');
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/seller/dashboard')
+            ->assertOk()
+            ->assertJsonPath('metrics.lowStockProducts', 1);
 
         $publicProducts = $this->getJson('/api/marketplace/products')->assertOk()->json('data');
         $publicProduct = collect($publicProducts)->firstWhere('id', "seller-{$createdProduct->json('data.id')}");

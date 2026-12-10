@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">Handwoven natural-fiber market tote</title>
+  <desc id="description">Illustrated handwoven tan abaca tote bag with sturdy dark handles, a visible basket weave, and leafy accents on a muted sage background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#e9efe1"/>
+      <stop offset="1" stop-color="#d2dfc9"/>
+    </linearGradient>
+    <linearGradient id="fiber" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#d9aa67"/>
+      <stop offset="1" stop-color="#a96c3e"/>
+    </linearGradient>
+    <pattern id="weave" width="34" height="34" patternUnits="userSpaceOnUse">
+      <path d="M0 8h34M0 25h34" stroke="#f1d49a" stroke-width="8" opacity=".72"/>
+      <path d="M8 0v34M25 0v34" stroke="#8d5836" stroke-width="7" opacity=".48"/>
+    </pattern>
+    <clipPath id="body">
+      <path d="M395 322h412l-31 383c-4 44-37 73-81 73H507c-44 0-77-29-81-73z"/>
+    </clipPath>
+  </defs>
+  <rect width="1200" height="900" rx="38" fill="url(#bg)"/>
+  <circle cx="923" cy="180" r="128" fill="#f3f0d8" opacity=".8"/>
+  <path d="M144 688c121-87 221-105 339-42m484 24c-93-56-161-67-247-38" fill="none" stroke="#a8bd95" stroke-linecap="round" stroke-width="7"/>
+  <path d="M236 647c-43-69-37-124 15-174 46 58 45 116-15 174zm35-36c14-74 54-111 121-111-6 69-46 110-121 111zm556 7c14-76 57-114 128-111-7 73-49 112-128 111z" fill="#6d8d5c"/>
+  <ellipse cx="598" cy="763" rx="278" ry="34" fill="#516b48" opacity=".18"/>
+  <path d="M486 342c5-146 29-204 116-204s111 58 116 204" fill="none" stroke="#61452f" stroke-linecap="round" stroke-width="33"/>
+  <path d="M395 322h412l-31 383c-4 44-37 73-81 73H507c-44 0-77-29-81-73z" fill="url(#fiber)" stroke="#895b38" stroke-width="9"/>
+  <g clip-path="url(#body)">
+    <rect x="394" y="322" width="420" height="465" fill="url(#weave)"/>
+    <path d="M395 421h412M390 523h423M388 625h425" stroke="#895b38" stroke-width="8" opacity=".58"/>
+    <path d="M478 716c78-64 151-64 233 0" fill="none" stroke="#f1d49a" stroke-width="8" opacity=".8"/>
+  </g>
+  <path d="M395 322h412" stroke="#805437" stroke-width="17" stroke-linecap="round"/>
+  <rect x="486" y="478" width="228" height="83" rx="13" fill="#f2e7cb" stroke="#9b734d" stroke-width="4"/>
+  <text x="600" y="512" fill="#5b6345" font-family="Georgia,serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="3">MARKET TOTE</text>
+  <text x="600" y="544" fill="#83704f" font-family="Arial,sans-serif" font-size="15" text-anchor="middle" letter-spacing="3">WOVEN BY HAND</text>
+  <g fill="#cfaa63">
+    <circle cx="330" cy="289" r="8"/><circle cx="847" cy="303" r="7"/><circle cx="865" cy="664" r="9"/>
+    <circle cx="328" cy="718" r="6"/><circle cx="925" cy="536" r="6"/>
+  </g>
+  <text x="84" y="105" fill="#526c49" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5">NATURAL TEXTURE, EVERYDAY USE</text>
+</svg>

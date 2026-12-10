@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">Premium white rice, five-kilogram bag</title>
+  <desc id="description">Illustrated cream-colored rice sack with a green harvest label, rice stalks, grains, and a bowl of white rice on a warm ivory background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#f8f3e7"/>
+      <stop offset="1" stop-color="#e6efdf"/>
+    </linearGradient>
+    <linearGradient id="sack" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fffdf3"/>
+      <stop offset="1" stop-color="#dfd0a8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="900" rx="38" fill="url(#bg)"/>
+  <circle cx="934" cy="176" r="118" fill="#d5e5c7"/>
+  <path d="M143 681c123-122 226-128 350-65 92 47 175 49 258-8" fill="none" stroke="#8aa873" stroke-linecap="round" stroke-width="8" opacity=".55"/>
+  <path d="M245 610c-25-113-4-208 64-285M278 500l-85-60m96 6 72-79m-87 162-91-8" fill="none" stroke="#6b8f58" stroke-linecap="round" stroke-width="8"/>
+  <g fill="#e1c66e">
+    <ellipse cx="187" cy="433" rx="12" ry="25" transform="rotate(-38 187 433)"/>
+    <ellipse cx="211" cy="448" rx="12" ry="25" transform="rotate(-38 211 448)"/>
+    <ellipse cx="371" cy="411" rx="12" ry="25" transform="rotate(42 371 411)"/>
+    <ellipse cx="349" cy="433" rx="12" ry="25" transform="rotate(42 349 433)"/>
+    <ellipse cx="196" cy="593" rx="12" ry="25" transform="rotate(-78 196 593)"/>
+    <ellipse cx="218" cy="597" rx="12" ry="25" transform="rotate(-78 218 597)"/>
+  </g>
+  <ellipse cx="621" cy="737" rx="260" ry="33" fill="#6c805f" opacity=".16"/>
+  <path d="M474 228h293l42 56-23 382c-3 42-38 72-80 72H535c-42 0-77-30-80-72l-23-382z" fill="url(#sack)" stroke="#c7b98f" stroke-width="8"/>
+  <path d="M474 228c44 23 244 23 293 0l42 56c-92 35-284 35-377 0z" fill="#d8c99f" stroke="#c7b98f" stroke-width="8"/>
+  <path d="M492 385h260v229H492z" rx="14" fill="#476b47"/>
+  <path d="M512 409h220v181H512z" fill="#f3edcf"/>
+  <text x="622" y="457" fill="#486c49" font-family="Georgia,serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="3">HARVEST SELECT</text>
+  <text x="622" y="510" fill="#344c35" font-family="Georgia,serif" font-size="45" font-weight="700" text-anchor="middle">WHITE RICE</text>
+  <text x="622" y="550" fill="#657451" font-family="Arial,sans-serif" font-size="22" text-anchor="middle" letter-spacing="4">PANTRY STAPLE</text>
+  <path d="M577 578c26-20 66-20 91 0" fill="none" stroke="#a99050" stroke-linecap="round" stroke-width="5"/>
+  <text x="622" y="663" fill="#665b3c" font-family="Arial,sans-serif" font-size="24" font-weight="700" text-anchor="middle">5 KG BAG</text>
+  <g fill="#fffdf1" stroke="#d8d1b4" stroke-width="3">
+    <ellipse cx="857" cy="664" rx="110" ry="39"/>
+    <path d="M747 664c10 70 34 104 110 104s100-34 110-104c-46 28-174 28-220 0z"/>
+  </g>
+  <g fill="#fff">
+    <ellipse cx="813" cy="642" rx="12" ry="7" transform="rotate(22 813 642)"/>
+    <ellipse cx="843" cy="635" rx="12" ry="7" transform="rotate(-15 843 635)"/>
+    <ellipse cx="873" cy="642" rx="12" ry="7" transform="rotate(15 873 642)"/>
+    <ellipse cx="902" cy="650" rx="12" ry="7" transform="rotate(-22 902 650)"/>
+    <ellipse cx="834" cy="657" rx="12" ry="7" transform="rotate(16 834 657)"/>
+    <ellipse cx="866" cy="660" rx="12" ry="7" transform="rotate(-9 866 660)"/>
+  </g>
+  <text x="84" y="105" fill="#536a49" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5">EVERYDAY PANTRY</text>
+</svg>

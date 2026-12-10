@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#fbe9e6"/>
+  <path d="M31 30c-7 5-6 20 0 25 5 5 16 5 22 0 6-6 7-20 0-25-5-4-17-4-22 0Z" fill="#d88478" stroke="#99544d" stroke-width="3"/>
+  <path d="M36 40c4-4 9-4 13 0m-13 9c4 3 9 3 13 0" fill="none" stroke="#fff0e7" stroke-linecap="round" stroke-width="3"/>
+  <text x="88" y="35" fill="#8a4d48" font-family="Georgia,serif" font-size="17" font-weight="700">MEAT &amp; POULTRY</text>
+  <text x="89" y="56" fill="#8a4d48" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.7">LOCAL PRODUCERS</text>
+</svg>

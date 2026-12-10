@@ -15,6 +15,7 @@ class SellerProduct extends Model
         'price',
         'unit',
         'stock',
+        'critical_stock_level',
         'image_url',
         'image_path',
         'variations',
@@ -35,6 +36,7 @@ class SellerProduct extends Model
         return [
             'price' => 'float',
             'stock' => 'integer',
+            'critical_stock_level' => 'integer',
             'is_active' => 'boolean',
             'admin_suspended' => 'boolean',
             'variations' => 'array',

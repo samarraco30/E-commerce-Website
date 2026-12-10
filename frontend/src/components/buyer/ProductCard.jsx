@@ -8,6 +8,7 @@ export default function ProductCard({
   onQuickView
 }) {
   const isWishlisted = wishlist.includes(product.id)
+  const productTag = typeof product.tag === 'string' ? product.tag.trim() : ''
 
   return (
     <article
@@ -24,11 +25,15 @@ export default function ProductCard({
       aria-label={`View ${product.name}`}
     >
       <div className="buyer-product-image">
-        <img src={product.images[0]} alt={product.name} />
+        <img
+          src={product.images[0]}
+          alt={product.name}
+          data-fallback-src={product.fallbackImage}
+        />
 
-        <span className="buyer-product-tag">
-          {product.tag}
-        </span>
+        {productTag && productTag.toLowerCase() !== 'local seller' && (
+          <span className="buyer-product-tag">{productTag}</span>
+        )}
 
         <button
           className={`buyer-wishlist-button ${
@@ -36,7 +41,7 @@ export default function ProductCard({
           }`}
           onClick={event => {
             event.stopPropagation()
-            onToggleWishlist?.(product.id)
+            onToggleWishlist?.(product)
           }}
           aria-label={
             isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'

@@ -1,9 +1,15 @@
 <?php
 
-use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DeliveryAddressController;
+use App\Http\Controllers\Api\HitPayWebhookController;
+use App\Http\Controllers\Api\GoogleAuthController;
+use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\OrderResolutionController;
+use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\PhilippineLocationController;
 use App\Http\Controllers\Api\SellerController;
 use Illuminate\Support\Facades\Route;
 
@@ -13,30 +19,56 @@ Route::get('/marketplace/products/{product}/image', [SellerController::class, 'p
 Route::get('/marketplace/products/{product}/media/{index}', [SellerController::class, 'productMedia']);
 Route::get('/marketplace/products/{product}/video', [SellerController::class, 'productVideo']);
 Route::get('/marketplace/products/{product}/producer-media/{index}', [SellerController::class, 'producerMedia']);
-Route::post('/auth/register', [AuthController::class, 'register']);
+Route::get('/locations/regions', [PhilippineLocationController::class, 'regions']);
+Route::get('/locations/map-search', [PhilippineLocationController::class, 'mapSearch'])->middleware('throttle:10,1');
+Route::get('/locations/regions/{region}/provinces', [PhilippineLocationController::class, 'provinces']);
+Route::get('/locations/regions/{region}/independent-cities', [PhilippineLocationController::class, 'independentCities']);
+Route::get('/locations/provinces/{province}/cities', [PhilippineLocationController::class, 'cities']);
+Route::get('/locations/cities/{city}/submunicipalities', [PhilippineLocationController::class, 'submunicipalities']);
+Route::get('/locations/cities/{city}/barangays', [PhilippineLocationController::class, 'barangays']);
+Route::get('/locations/cities/{city}/postal-codes', [PhilippineLocationController::class, 'postalCodes']);
+Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
 Route::post('/auth/login', [AuthController::class, 'login']);
+Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchangeHandoffCode'])->middleware('throttle:10,1');
+Route::post('/auth/email/verification-notification', [AuthController::class, 'resendEmailVerification'])->middleware('throttle:6,1');
 Route::post('/auth/forgot-password', [AuthController::class, 'sendPasswordResetLink'])->middleware('throttle:5,1');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
 Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+Route::post('/payments/hitpay/webhook', HitPayWebhookController::class)->middleware('throttle:60,1');
 
-Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
+Route::middleware(['auth:sanctum', 'verified', 'account.active'])->group(function () {
+    Route::get('/messages', [MessageController::class, 'index']);
+    Route::post('/messages', [MessageController::class, 'start'])->middleware('throttle:30,1');
+    Route::get('/messages/{conversationId}', [MessageController::class, 'show']);
+    Route::post('/messages/{conversationId}/messages', [MessageController::class, 'send'])->middleware('throttle:30,1');
+    Route::patch('/user/profile', [AuthController::class, 'updateProfile']);
+    Route::put('/user/password', [AuthController::class, 'updatePassword'])->middleware('throttle:5,1');
+    Route::get('/user/sessions', [AuthController::class, 'sessions']);
+    Route::delete('/user/sessions/others', [AuthController::class, 'logoutOtherSessions'])->middleware('throttle:5,1');
+    Route::get('/payments/{referenceNumber}', [PaymentController::class, 'show']);
     Route::get('/orders', [OrderController::class, 'index']);
     Route::post('/orders', [OrderController::class, 'store']);
     Route::post('/orders/discount', [OrderController::class, 'validateDiscount']);
     Route::post('/orders/{orderNumber}/reorder', [OrderController::class, 'reorder']);
-    Route::post('/orders/{orderNumber}/returns', [OrderController::class, 'requestReturn']);
+    Route::post('/orders/{orderNumber}/returns', [OrderResolutionController::class, 'requestReturn']);
+    Route::post('/orders/{orderNumber}/cancellations', [OrderResolutionController::class, 'requestCancellation']);
+    Route::post('/orders/{orderNumber}/refund-requests', [OrderResolutionController::class, 'requestReturn']);
     Route::post('/orders/{orderNumber}/reviews', [OrderController::class, 'storeReview']);
     Route::get('/orders/{orderNumber}', [OrderController::class, 'show']);
-    Route::patch('/orders/{orderNumber}/cancel', [OrderController::class, 'cancel']);
+    Route::patch('/orders/{orderNumber}/cancel', [OrderResolutionController::class, 'requestCancellation']);
     Route::get('/buyer/vouchers', [OrderController::class, 'buyerVouchers']);
     Route::post('/buyer/vouchers/{discount}/claim', [OrderController::class, 'claimVoucher']);
     Route::get('/seller/orders', [OrderController::class, 'sellerOrders']);
+    Route::get('/seller/order-requests', [OrderResolutionController::class, 'sellerRequests']);
+    Route::post('/seller/order-requests/{type}/{id}', [OrderResolutionController::class, 'sellerRespond']);
     Route::patch('/seller/orders/{orderNumber}/status', [OrderController::class, 'updateSellerStatus']);
     Route::get('/addresses', [DeliveryAddressController::class, 'index']);
     Route::post('/addresses', [DeliveryAddressController::class, 'store']);
     Route::patch('/addresses/{address}', [DeliveryAddressController::class, 'update']);
     Route::delete('/addresses/{address}', [DeliveryAddressController::class, 'destroy']);
     Route::get('/seller/application', [SellerController::class, 'application']);
+    Route::post('/seller/application/draft', [SellerController::class, 'saveBusinessProfileDraft']);
+    Route::post('/seller/application/progress', [SellerController::class, 'saveProgressDraft']);
     Route::post('/seller/application', [SellerController::class, 'submitApplication']);
     Route::post('/seller/test-activate', [SellerController::class, 'activateTestSeller']);
     Route::get('/seller/dashboard', [SellerController::class, 'dashboard']);
@@ -61,6 +93,7 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/admin/seller-applications', [SellerController::class, 'adminApplications']);
     Route::patch('/admin/seller-applications/{application}', [SellerController::class, 'reviewApplication']);
     Route::get('/admin/seller-applications/{application}/documents/{document}', [SellerController::class, 'downloadDocument']);
+    Route::patch('/admin/seller-applications/{application}/documents/{document}', [SellerController::class, 'reviewDocument']);
     Route::get('/admin/dashboard', [AdminController::class, 'dashboard']);
     Route::get('/admin/accounts', [AdminController::class, 'accounts']);
     Route::patch('/admin/accounts/{user}', [AdminController::class, 'updateAccount']);
@@ -70,8 +103,13 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/admin/transactions/report.csv', [AdminController::class, 'transactionsReport']);
     Route::get('/admin/returns', [AdminController::class, 'returnRequests']);
     Route::patch('/admin/returns/{returnRequest}', [AdminController::class, 'updateReturnRequest']);
+    Route::get('/admin/cancellations', [OrderResolutionController::class, 'cancellationsForAdmin']);
+    Route::patch('/admin/cancellations/{cancellation}', [OrderResolutionController::class, 'updateCancellation']);
+    Route::get('/admin/refunds', [AdminController::class, 'refundTransactions']);
+    Route::patch('/admin/refunds/{refund}', [AdminController::class, 'updateRefundTransaction']);
+    Route::get('/admin/return-evidence/{evidence}', [OrderResolutionController::class, 'evidence']);
     Route::get('/admin/settings', [AdminController::class, 'settings']);
     Route::patch('/admin/settings', [AdminController::class, 'updateSettings']);
 });
 
-Route::get('/user', [AuthController::class, 'user'])->middleware(['auth:sanctum', 'account.active']);
+Route::get('/user', [AuthController::class, 'user'])->middleware(['auth:sanctum', 'verified', 'account.active']);

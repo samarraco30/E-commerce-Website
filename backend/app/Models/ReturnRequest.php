@@ -12,15 +12,28 @@ class ReturnRequest extends Model
         'buyer_id',
         'reason',
         'description',
+        'refund_type',
+        'requested_amount',
+        'resolution_type',
         'status',
+        'refund_status',
+        'refund_destination',
         'admin_note',
         'reviewed_by',
         'reviewed_at',
+        'seller_response',
+        'seller_responded_by',
+        'seller_responded_at',
     ];
 
     protected function casts(): array
     {
-        return ['reviewed_at' => 'datetime'];
+        return [
+            'reviewed_at' => 'datetime',
+            'seller_responded_at' => 'datetime',
+            'requested_amount' => 'decimal:2',
+            'refund_destination' => 'encrypted',
+        ];
     }
 
     public function order(): BelongsTo
@@ -36,5 +49,20 @@ class ReturnRequest extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function sellerResponder(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'seller_responded_by');
+    }
+
+    public function evidence(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ReturnEvidence::class);
+    }
+
+    public function refundTransactions(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(RefundTransaction::class);
     }
 }

@@ -1,16 +1,52 @@
  :root {
+  /* Brand */
   --primary: #000871;
-   --primary-dark: #24292f;
-   --white: #ffffff;
-   --background: #f7f8fa;
-   --soft-blue: #f2f4f7;
-   --accent: #f2a541;
-   --text-primary: #24292f;
-   --text-secondary: #667085;
-   --border: #e5e7eb;
-   --success: #16a34a;
-   --warning: #f59e0b;
-   --danger: #dc2626;
-   --radius: 10px;
-   --shadow: 0 2px 10px rgba(16, 24, 40, 0.06);
+  --primary-hover: #141a8c;
+  --primary-active: #0e0f63;
+  --primary-light: #eef0f9;
+
+  /* Surface & background */
+  --surface: #ffffff;
+  --background: #f8f9fc;
+  --background-alt: #f2f4f7;
+
+  /* Text */
+  --text-primary: #171923;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
+  --text-inverse: #ffffff;
+
+  /* Borders & dividers */
+  --border: #e5e7eb;
+  --border-hover: #cbd5e1;
+  --border-focus: #000871;
+
+  /* Semantic */
+  --success: #15803d;
+  --success-light: #ecfdf3;
+  --warning: #b45309;
+  --warning-light: #fdfbf7;
+  --error: #b91c1c;
+  --error-light: #fef2f2;
+  --info: #1d4ed8;
+  --info-light: #eff6ff;
+
+  /* Radius & elevation */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+  --shadow: 0 1px 3px rgba(23, 25, 35, 0.08), 0 1px 2px rgba(23, 25, 35, 0.06);
+  --shadow-md: 0 4px 12px rgba(23, 25, 35, 0.08);
+  --shadow-lg: 0 12px 40px rgba(23, 25, 35, 0.12);
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-base: 200ms ease;
+  --transition-slow: 250ms ease;
+
+  /* Z-index */
+  --z-dropdown: 100;
+  --z-modal: 1100;
+  --z-toast: 1200;
 }

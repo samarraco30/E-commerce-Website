@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#f1eafa"/>
+  <path d="m31 27 11-5 11 5 10 8-7 9-6-4v20H34V40l-6 4-7-9 10-8Z" fill="#a88acb" stroke="#725590" stroke-linejoin="round" stroke-width="3"/>
+  <text x="88" y="35" fill="#614b7d" font-family="Georgia,serif" font-size="17" font-weight="700">LOCAL GARMENT</text>
+  <text x="89" y="56" fill="#614b7d" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.8">&amp; APPAREL</text>
+</svg>

@@ -14,6 +14,9 @@ import {
   Users
 } from 'lucide-react'
 import api from '../../services/api'
+import { useToast } from '../../context/ToastContext'
+import Alert from '../../components/common/Alert'
+import ConfirmationDialog from '../../components/common/ConfirmationDialog'
 import './admin.css'
 
 const navigation = [
@@ -22,7 +25,9 @@ const navigation = [
   ['accounts', 'Accounts', Users],
   ['products', 'Products', Package],
   ['transactions', 'Transactions', ClipboardList],
+  ['cancellations', 'Cancellations', AlertTriangle],
   ['returns', 'Disputes & returns', AlertTriangle],
+  ['refunds', 'Refunds', ClipboardList],
   ['settings', 'Platform settings', Settings]
 ]
 
@@ -40,6 +45,7 @@ const showDate = value => value ? new Date(value).toLocaleString() : '—'
 const requestMessage = (error, fallback) => error.response?.data?.message || fallback
 
 export default function AdminDashboard({ initialSection = 'overview' }) {
+  const { success: toastSuccess } = useToast()
   const [section, setSection] = useState(initialSection)
   const [dashboard, setDashboard] = useState(null)
   const [records, setRecords] = useState([])
@@ -51,8 +57,8 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
   const [appliedFilter, setAppliedFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [pendingConfirmation, setPendingConfirmation] = useState(null)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
 
   const loadDashboard = useCallback(async () => {
     const { data } = await api.get('/admin/dashboard')
@@ -65,7 +71,9 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
       accounts: '/admin/accounts',
       products: '/admin/products',
       transactions: '/admin/transactions',
-      returns: '/admin/returns'
+      cancellations: '/admin/cancellations',
+      returns: '/admin/returns',
+      refunds: '/admin/refunds'
     }
     if (targetSection === 'overview') {
       await loadDashboard()
@@ -79,7 +87,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
     const params = new URLSearchParams()
     if (page > 1) params.set('page', page)
     if (appliedSearch.trim() && ['accounts', 'products', 'transactions'].includes(targetSection)) params.set('search', appliedSearch.trim())
-    if (appliedFilter && ['accounts', 'products', 'transactions', 'returns'].includes(targetSection)) params.set('status', appliedFilter)
+    if (appliedFilter && ['accounts', 'products', 'transactions', 'returns', 'cancellations', 'refunds'].includes(targetSection)) params.set('status', appliedFilter)
     const query = params.toString()
     const { data } = await api.get(`${endpoints[targetSection]}${query ? `?${query}` : ''}`)
     if (targetSection === 'sellers') {
@@ -115,12 +123,11 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
   const runAction = async (action, successMessage, refreshSection = section) => {
     setBusy(true)
     setError('')
-    setNotice('')
     try {
       await action()
       await loadSection(refreshSection)
       await loadDashboard()
-      setNotice(successMessage)
+      toastSuccess('Action completed', successMessage)
     } catch (requestError) {
       setError(requestMessage(requestError, 'The requested admin action could not be completed.'))
     } finally {
@@ -163,11 +170,9 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
         setError('Enter a reason before suspending an account.')
         return
       }
-    } else if (account.suspended) {
-      const confirmed = window.confirm(`Restore access for ${account.name}?`)
-      if (!confirmed) return
     }
-    runAction(
+
+    const action = () => runAction(
       () => api.patch(`/admin/accounts/${account.id}`, {
         verified: changes.verified ?? account.verified,
         suspended: changes.suspended ?? account.suspended,
@@ -176,6 +181,25 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
       `Account updated for ${account.email}.`,
       'accounts'
     )
+
+    if (changes.suspended) {
+      setPendingConfirmation({
+        title: 'Suspend this account?',
+        description: `${account.name} will lose access to the marketplace. Reason: ${suspensionReason.trim()}`,
+        confirmLabel: 'Suspend account',
+        action
+      })
+    } else if (account.suspended) {
+      setPendingConfirmation({
+        title: 'Restore account access?',
+        description: `${account.name} will be able to access the marketplace again.`,
+        confirmLabel: 'Restore access',
+        destructive: false,
+        action
+      })
+    } else {
+      action()
+    }
   }
 
   const moderateProduct = product => {
@@ -188,24 +212,107 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
         setError('Enter a reason before restricting a product.')
         return
       }
-    } else if (!window.confirm(`Restore "${product.name}" to the marketplace?`)) {
-      return
     }
-    runAction(
+    const action = () => runAction(
       () => api.patch(`/admin/products/${product.id}/moderation`, { suspended, reason: suspended ? reason.trim() : null }),
       `Product ${suspended ? 'restricted' : 'restored'}.`,
       'products'
     )
+    setPendingConfirmation({
+      title: suspended ? 'Restrict this product?' : 'Restore this product?',
+      description: suspended
+        ? `"${product.name}" will no longer be visible in the marketplace. Reason: ${reason.trim()}`
+        : `"${product.name}" will be visible in the marketplace again.`,
+      confirmLabel: suspended ? 'Restrict product' : 'Restore product',
+      destructive: suspended,
+      action
+    })
   }
 
   const updateReturn = (item, status) => {
-    const adminNote = window.prompt('Note for the buyer (optional):', item.adminNote || '')
+    const adminNote = window.prompt('Document the decision and the next step:', item.adminNote || '')
     if (adminNote === null) return
+    if (!adminNote.trim()) {
+      setError('Enter an explanation for the decision.')
+      return
+    }
     runAction(
       () => api.patch(`/admin/returns/${item.id}`, { status, adminNote }),
       `Return request marked ${status.replace('_', ' ')}.`,
       'returns'
     )
+  }
+
+  const updateCancellation = (item, status) => {
+    const adminNote = window.prompt('Document the cancellation decision:', '')
+    if (adminNote === null) return
+    if (adminNote.trim().length < 5) {
+      setError('Enter a decision explanation of at least five characters.')
+      return
+    }
+    runAction(
+      () => api.patch(`/admin/cancellations/${item.id}`, { status, adminNote: adminNote.trim() }),
+      `Cancellation request ${status}.`,
+      'cancellations'
+    )
+  }
+
+  const updateRefund = (item, status) => {
+    let referenceNumber = ''
+    const verified = status === 'refunded' && item.paymentMethod === 'Cash on delivery'
+    if (status === 'refunded' && item.paymentMethod === 'Cash on delivery') {
+      referenceNumber = window.prompt('Enter the verified manual refund reference:')
+      if (!referenceNumber) return
+    } else if (item.paymentMethod === 'GCash' && status === 'processing') {
+      referenceNumber = window.prompt('After initiating the refund in HitPay, enter its provider reference:')
+      if (referenceNumber === null) return
+    }
+    const note = window.prompt('Add an audit note for this refund action:', '')
+    if (note === null) return
+    if (note.trim().length < 5) {
+      setError('Enter an audit note of at least five characters.')
+      return
+    }
+    const action = () => runAction(
+      () => api.patch(`/admin/refunds/${item.id}`, {
+        status,
+        referenceNumber: referenceNumber || null,
+        verified,
+        note: note.trim()
+      }),
+      `Refund ${status}.`,
+      'refunds'
+    )
+    if (verified) {
+      setPendingConfirmation({
+        title: 'Confirm the COD refund?',
+        description: 'Confirm only after the refund was actually sent and verified outside this platform.',
+        confirmLabel: 'Confirm refund sent',
+        action
+      })
+    } else {
+      action()
+    }
+  }
+
+  const confirmPendingAction = () => {
+    const action = pendingConfirmation?.action
+    setPendingConfirmation(null)
+    action?.()
+  }
+
+  const downloadEvidence = async file => {
+    try {
+      const { data } = await api.get(`/admin/return-evidence/${file.id}`, { responseType: 'blob' })
+      const url = URL.createObjectURL(data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `order-evidence-${file.id}`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (requestError) {
+      setError(requestMessage(requestError, 'Could not download return evidence.'))
+    }
   }
 
   const saveSettings = event => {
@@ -245,7 +352,6 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
     setRecords([])
     setPagination(null)
     setError('')
-    setNotice('')
   }
 
   const searchRecords = event => {
@@ -297,8 +403,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
         </nav>
         <section className="admin-content">
           <div className="admin-section-heading"><h2>{sectionName}</h2><button type="button" className="admin-button secondary" onClick={() => loadSection(section).catch(requestError => setError(requestMessage(requestError, 'Refresh failed.')))}><RefreshCw size={15} /> Refresh</button></div>
-          {error && <p className="admin-alert" role="alert">{error}</p>}
-          {notice && <p className="admin-success" role="status">{notice}</p>}
+          {error && <Alert type="error">{error}</Alert>}
           {loading ? <p className="admin-empty">Loading...</p> : null}
 
           {!loading && section === 'overview' && metrics && (
@@ -335,7 +440,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
             </div>
           )}
 
-          {!loading && ['accounts', 'products', 'transactions', 'returns'].includes(section) && (
+          {!loading && ['accounts', 'products', 'transactions', 'returns', 'cancellations', 'refunds'].includes(section) && (
             <>
               <form className="admin-filters" onSubmit={searchRecords}>
                 {['accounts', 'products', 'transactions'].includes(section) && <input value={search} onChange={event => setSearch(event.target.value)} placeholder={section === 'accounts' ? 'Search name or email' : section === 'products' ? 'Search product, category, SKU' : 'Search order, buyer, shop'} />}
@@ -344,7 +449,9 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
                   {section === 'accounts' && <><option value="unverified">Unverified</option><option value="suspended">Suspended</option></>}
                   {section === 'products' && <><option value="inactive">Hidden by seller</option><option value="suspended">Admin restricted</option></>}
                   {section === 'transactions' && ['Order placed', 'Preparing', 'Ready to ship', 'Shipped', 'Out for delivery', 'Delivered', 'Cancelled'].map(status => <option key={status}>{status}</option>)}
-                  {section === 'returns' && ['pending', 'under_review', 'approved', 'rejected', 'resolved'].map(status => <option key={status}>{status.replace('_', ' ')}</option>)}
+                  {section === 'returns' && ['pending', 'under_review', 'approved', 'rejected', 'resolved'].map(status => <option key={status} value={status}>{status.replace('_', ' ')}</option>)}
+                  {section === 'cancellations' && ['pending', 'approved', 'rejected'].map(status => <option key={status}>{status}</option>)}
+                  {section === 'refunds' && ['approved', 'processing', 'refunded', 'failed'].map(status => <option key={status}>{status}</option>)}
                 </select>
                 <button className="admin-button primary" type="submit">Apply</button>
                 {section === 'transactions' && <button className="admin-button secondary" type="button" onClick={downloadReport}><Download size={15} /> CSV report</button>}
@@ -374,23 +481,55 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
                 </article>
               ))}{!records.length && <p className="admin-empty">No transactions match the selected filters.</p>}</div>}
 
+              {section === 'cancellations' && <div className="admin-record-list">{records.map(item => (
+                <article className="admin-record" key={item.id}>
+                  <header><div><h3>Cancellation · Order {item.order.id}</h3><span>{item.status} · {showDate(item.createdAt)}</span></div><strong>{item.order.paymentMethod} / {item.order.paymentStatus}</strong></header>
+                  <p><strong>{item.reason}</strong>{item.description ? ` · ${item.description}` : ''}</p>
+                  <p>Buyer: {item.buyer.name} ({item.buyer.email}) · Shop: {item.order.seller} · Order status: {item.order.status}</p>
+                  {item.sellerResponse && <p>Seller response: {item.sellerResponse}</p>}
+                  {item.adminNote && <p>Administrator note: {item.adminNote}</p>}
+                  {item.status === 'pending' && <footer>
+                    <button type="button" className="admin-button danger" disabled={busy} onClick={() => updateCancellation(item, 'rejected')}>Reject with reason</button>
+                    <button type="button" className="admin-button primary" disabled={busy} onClick={() => updateCancellation(item, 'approved')}>Approve cancellation</button>
+                  </footer>}
+                </article>
+              ))}{!records.length && <p className="admin-empty">No cancellation requests.</p>}</div>}
+
               {section === 'returns' && <>
-                <p className="admin-settings-hint">Approvals record the platform decision only; refunds and shipping-label processing are not automated.</p>
+                <p className="admin-settings-hint">Review the buyer’s evidence and seller response. COD refunds are manual; GCash refunds remain pending until confirmed by HitPay.</p>
                 <div className="admin-record-list">{records.map(item => (
                   <article className="admin-record" key={item.id}>
-                    <header><div><h3>Return request · Order {item.order.id}</h3><span>{item.status.replace('_', ' ')} · {showDate(item.createdAt)}</span></div><strong>{money(item.order.total)}</strong></header>
+                    <header><div><h3>Return/refund · Order {item.order.id}</h3><span>{item.status.replace('_', ' ')} · {showDate(item.createdAt)} · Refund {item.refundStatus?.replace('_', ' ')}</span></div><strong>{money(item.requestedAmount)} requested of {money(item.order.total)}</strong></header>
                     <p><strong>{item.reason}</strong> · {item.description}</p>
-                    <p>Buyer: {item.buyer.name} ({item.buyer.email}) · Shop: {item.order.shopName} · Order status: {item.order.status}</p>
+                    <p>Buyer: {item.buyer.name} ({item.buyer.email}) · Shop: {item.order.shopName} · {item.order.paymentMethod} · Order status: {item.order.status}</p>
+                    <small>Resolution: {item.resolutionType?.replaceAll('_', ' ')} · {item.refundType} refund · {item.order.paymentStatus}</small>
                     <small>{item.order.items.map(product => `${product.name} × ${product.quantity}`).join(' · ')}</small>
+                    {item.sellerResponse && <p>Seller response: {item.sellerResponse}</p>}
+                    <div className="admin-documents">{item.evidence?.map(file => <button key={file.id} type="button" onClick={() => downloadEvidence(file)}><Download size={14} /> Evidence ({file.mimeType})</button>)}</div>
                     {item.adminNote && <p className="admin-note">Previous note: {item.adminNote}</p>}
                     <footer>
                       {item.status === 'pending' && <button type="button" className="admin-button secondary" disabled={busy} onClick={() => updateReturn(item, 'under_review')}>Start review</button>}
                       {['pending', 'under_review'].includes(item.status) && <><button type="button" className="admin-button danger" disabled={busy} onClick={() => updateReturn(item, 'rejected')}>Reject</button><button type="button" className="admin-button primary" disabled={busy} onClick={() => updateReturn(item, 'approved')}>Approve</button></>}
-                      {item.status === 'approved' && <button type="button" className="admin-button primary" disabled={busy} onClick={() => updateReturn(item, 'resolved')}>Mark resolved</button>}
                     </footer>
                   </article>
                 ))}{!records.length && <p className="admin-empty">No return or dispute requests match the selected filter.</p>}</div>
               </>}
+              {section === 'refunds' && <div className="admin-record-list">{records.map(item => (
+                <article className="admin-record" key={item.id}>
+                  <header><div><h3>Refund · Order {item.orderId}</h3><span>{item.paymentMethod} · {item.status} · {showDate(item.createdAt)}</span></div><strong>{money(item.amount)}</strong></header>
+                  <p>Buyer: {item.buyer || '—'}{item.destination ? ` · Refund destination: ${item.destination}` : ''}</p>
+                  {item.originalPaymentReference && <small>Original payment reference: {item.originalPaymentReference}</small>}
+                  {item.providerReference && <small>Reference: {item.providerReference}</small>}
+                  {item.failureReason && <p className="admin-warning">{item.failureReason}</p>}
+                  {!!item.history?.length && <details><summary>Refund action history</summary>{item.history.map((action, index) => <p key={`${action.createdAt}-${index}`}>{showDate(action.createdAt)} · {action.admin || 'Administrator'} · {action.action}: {action.note}{action.referenceNumber ? ` · Ref ${action.referenceNumber}` : ''}</p>)}</details>}
+                  {item.paymentMethod === 'Cash on delivery' && item.status === 'approved' && <footer><button type="button" className="admin-button secondary" disabled={busy} onClick={() => updateRefund(item, 'processing')}>Start manual refund</button></footer>}
+                  {item.paymentMethod === 'Cash on delivery' && item.status === 'processing' && <footer><button type="button" className="admin-button primary" disabled={busy} onClick={() => updateRefund(item, 'refunded')}>Confirm verified refund</button><button type="button" className="admin-button danger" disabled={busy} onClick={() => updateRefund(item, 'failed')}>Record failure</button></footer>}
+                  {item.paymentMethod === 'GCash' && <>
+                    {item.status === 'approved' && <footer><button type="button" className="admin-button secondary" disabled={busy} onClick={() => updateRefund(item, 'processing')}>Record HitPay refund initiation</button></footer>}
+                    <p className="admin-settings-hint">Use the HitPay merchant dashboard to process this refund. This integration does not mark it complete without provider confirmation.</p>
+                  </>}
+                </article>
+              ))}{!records.length && <p className="admin-empty">No refund transactions found.</p>}</div>}
               {pagination && pagination.currentPage < pagination.lastPage && <button type="button" className="admin-button secondary admin-load-more" disabled={busy} onClick={loadMore}>{busy ? 'Loading…' : 'Load more'}</button>}
             </>
           )}
@@ -409,6 +548,16 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
           )}
         </section>
       </div>
+      <ConfirmationDialog
+        isOpen={Boolean(pendingConfirmation)}
+        onCancel={() => setPendingConfirmation(null)}
+        onConfirm={confirmPendingAction}
+        title={pendingConfirmation?.title || 'Confirm action'}
+        description={pendingConfirmation?.description || ''}
+        confirmLabel={pendingConfirmation?.confirmLabel || 'Confirm'}
+        destructive={pendingConfirmation?.destructive !== false}
+        busy={busy}
+      />
     </main>
   )
 }

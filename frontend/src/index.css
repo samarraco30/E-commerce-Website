@@ -8,7 +8,7 @@ html {
 
 body {
   margin: 0;
-  background: #fff;
+  background: var(--background);
   color: var(--text-primary);
   font-family: 'DM Sans', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -85,7 +85,7 @@ img {
 .section-heading h2 {
   margin: 10px 0 7px;
   color: var(--primary-dark);
-  font: 700 clamp(25px, 3vw, 32px)/1.2 'Manrope', sans-serif;
+  font: 700 clamp(25px, 3vw, 32px) / 1.2 'Manrope', sans-serif;
   letter-spacing: -0.03em;
 }
 
@@ -146,10 +146,6 @@ img {
   color: var(--text-primary);
 }
 
-.buyer-layout .buyer-hero-content h1 {
-  color: #fff;
-}
-
 .buyer-layout :is(
   .buyer-product-card,
   .buyer-seller-banner,
@@ -197,5 +193,16 @@ img {
     align-items: start;
     flex-direction: column;
     gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

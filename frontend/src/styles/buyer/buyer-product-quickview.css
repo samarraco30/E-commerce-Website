@@ -365,7 +365,7 @@
 
 .buyer-quickview-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
   margin-top: 10px;
 }
@@ -396,11 +396,11 @@
 .buyer-quickview-buy {
   border: 1px solid #000871;
   background: #000871;
-  color: #ffffff;
+  color: #fff;
 }
 
-.buyer-quickview-buy:hover {
-  background: #202a44;
+.buyer-quickview-buy:hover:not(:disabled) {
+  background: #111a9c;
 }
 
 .buyer-quickview-actions button:disabled {

@@ -13,7 +13,7 @@ const products = [
     sold: 120,
     stock: 35,
     description:
-      'Fresh vegetables prepared for everyday cooking. A sample listing for the ALT F4 local marketplace.',
+      'Fresh vegetables prepared for everyday cooking. A sample listing for the Tuklas local marketplace.',
     images: [
       'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=900&q=85',
       'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=900&q=85'

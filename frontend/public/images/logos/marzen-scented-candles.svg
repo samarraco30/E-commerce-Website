@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#f5ecf6"/>
+  <path d="M30 38h24v23H30z" rx="4" fill="#c69bc8"/>
+  <path d="M42 20c-7 8-1 10-5 15 8-2 12-7 5-15Z" fill="#e8a84a"/>
+  <path d="M25 63h34" stroke="#96709a" stroke-linecap="round" stroke-width="3"/>
+  <text x="88" y="38" fill="#704d74" font-family="Georgia,serif" font-size="21" font-weight="700">MARZEN</text>
+  <text x="89" y="58" fill="#704d74" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.6">SCENTED CANDLES</text>
+</svg>

@@ -4,16 +4,23 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\PaymentAttempt;
 use App\Models\PlatformSetting;
 use App\Models\ProductReview;
-use App\Models\ReturnRequest;
+use App\Models\SellerApplication;
 use App\Models\SellerDiscount;
 use App\Models\SellerProduct;
+use App\Services\HitPayGateway;
+use App\Services\OrderInventoryReservation;
+use App\Services\PhilippineAddressHierarchy;
+use App\Services\SellerPromotionEligibility;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 class OrderController extends Controller
 {
@@ -53,9 +60,10 @@ class OrderController extends Controller
             ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where(fn ($query) => $query->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
             ->where(fn ($query) => $query->whereNull('max_uses')->orWhereColumn('uses', '<', 'max_uses'))
-            ->with('sellerApplication:id,shop_name')
+            ->with('sellerApplication:id,shop_name,application_data')
             ->latest()
             ->get()
+            ->filter(fn (SellerDiscount $discount) => app(SellerPromotionEligibility::class)->allows($discount->sellerApplication))
             ->map(fn (SellerDiscount $discount) => [
                 'id' => $discount->id,
                 'name' => $discount->name,
@@ -83,6 +91,7 @@ class OrderController extends Controller
             abort_unless(
                 $lockedDiscount->is_active
                     && $lockedDiscount->sellerApplication()->where('status', 'approved')->exists()
+                    && app(SellerPromotionEligibility::class)->allows($lockedDiscount->sellerApplication()->firstOrFail())
                     && (! $lockedDiscount->starts_at || $lockedDiscount->starts_at->lte(now()))
                     && (! $lockedDiscount->ends_at || $lockedDiscount->ends_at->gte(now()))
                     && (! $lockedDiscount->max_uses || $lockedDiscount->uses < $lockedDiscount->max_uses),
@@ -107,18 +116,42 @@ class OrderController extends Controller
         return response()->json(['data' => $this->orderData($order)]);
     }
 
-    public function store(Request $request): JsonResponse
-    {
+    public function store(
+        Request $request,
+        PhilippineAddressHierarchy $hierarchy,
+        HitPayGateway $hitPay,
+        OrderInventoryReservation $inventory
+    ): JsonResponse {
+        $request->merge([
+            'customer' => array_merge(
+                ['country' => 'Philippines'],
+                (array) $request->input('customer', []),
+            ),
+        ]);
+
         $validated = $request->validate([
             'customer.fullName' => ['required', 'string', 'max:120'],
             'customer.email' => ['required', 'email', 'max:255'],
-            'customer.phone' => ['required', 'string', 'max:30'],
-            'customer.address' => ['required', 'string', 'max:255'],
-            'customer.barangay' => ['required', 'string', 'max:120'],
+            'customer.phone' => ['required', 'string', 'regex:/^[0-9]{11}$/'],
+            'customer.address' => ['nullable', 'string', 'max:255'],
+            'customer.houseNumber' => ['nullable', 'string', 'max:120'],
+            'customer.street' => ['nullable', 'string', 'max:180'],
+            'customer.buildingSubdivision' => ['nullable', 'string', 'max:180'],
+            'customer.barangay' => ['nullable', 'string', 'max:120'],
             'customer.city' => ['required', 'string', 'max:120'],
-            'customer.postalCode' => ['required', 'string', 'max:12'],
+            'customer.province' => ['nullable', 'string', 'max:120'],
+            'customer.postalCode' => ['nullable', 'string', 'max:20'],
+            'customer.country' => ['required', 'string', 'in:Philippines'],
+            'customer.regionCode' => ['nullable', 'string', 'size:10'],
+            'customer.provinceCode' => ['nullable', 'string', 'size:10'],
+            'customer.cityMunicipalityCode' => ['nullable', 'string', 'size:10'],
+            'customer.submunicipalityCode' => ['nullable', 'string', 'size:10'],
+            'customer.barangayCode' => ['nullable', 'string', 'size:10'],
+            'customer.latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'customer.longitude' => ['nullable', 'numeric', 'between:-180,180'],
             'customer.deliveryNotes' => ['nullable', 'string', 'max:500'],
             'customer.addressLabel' => ['nullable', 'string', 'max:40'],
+            'paymentMethod' => ['nullable', Rule::in(['Cash on delivery', 'GCash'])],
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.id' => ['required', 'string', 'regex:/^seller-[1-9][0-9]*$/'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
@@ -127,8 +160,39 @@ class OrderController extends Controller
             'items.*.variations.*.value' => ['required', 'string', 'max:80'],
             'discountCode' => ['nullable', 'string', 'max:40'],
         ]);
+        $paymentMethod = $validated['paymentMethod'] ?? 'Cash on delivery';
+        if ($paymentMethod === 'GCash'
+            && (! config('hitpay.api_key') || ! config('hitpay.salt'))) {
+            return response()->json([
+                'message' => 'GCash payments are not configured. Add the HitPay API key and webhook salt to the backend environment.',
+            ], 503);
+        }
 
-        $orders = DB::transaction(function () use ($request, $validated): array {
+        $customer = $validated['customer'];
+        $streetAddress = filled($customer['address'] ?? null)
+            ? trim($customer['address'])
+            : implode(', ', array_filter([
+                trim((string) ($customer['houseNumber'] ?? '')),
+                trim((string) ($customer['buildingSubdivision'] ?? '')),
+                trim((string) ($customer['street'] ?? '')),
+            ]));
+        abort_if($streetAddress === '', 422, 'Enter a house number, street, building, or subdivision.');
+        $customer['address'] = $streetAddress;
+        $location = $hierarchy->resolve($customer, 'customer.', requireSelection: true);
+        if ($location) {
+            $customer = [
+                ...$customer,
+                ...$location,
+                'region' => $location['regionName'],
+                'province' => $location['provinceName'],
+                'city' => $location['cityName'],
+                'submunicipality' => $location['submunicipalityName'],
+                'barangay' => $location['barangayName'],
+            ];
+        }
+        $validated['customer'] = $customer;
+
+        $checkout = DB::transaction(function () use ($request, $validated, $paymentMethod): array {
             $settings = PlatformSetting::values();
             abort_if(
                 $settings['buyer_verification_required'] && ! $request->user()->is_verified,
@@ -209,6 +273,7 @@ class OrderController extends Controller
                 $combinations = $product->variation_combinations ?? [];
                 if (! $combinations) {
                     $product->decrement('stock', $quantity);
+
                     continue;
                 }
                 foreach ($requestedLines->where('productId', $productId)->groupBy(fn (array $line) => $this->variationKey($line['variations'])) as $key => $lines) {
@@ -292,7 +357,8 @@ class OrderController extends Controller
                     'discount_code' => $discount?->code,
                     'discount_name' => $discount?->name,
                     'discount_amount' => $discountAmount,
-                    'payment_method' => 'Cash on delivery',
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => $paymentMethod === 'GCash' ? 'pending' : 'unpaid',
                     'status' => self::STATUSES[0],
                     'tracking_history' => [[
                         'status' => self::STATUSES[0],
@@ -307,11 +373,85 @@ class OrderController extends Controller
 
             abort_if(! empty($validated['discountCode']) && ! $manualDiscountApplied, 422, 'The discount code is no longer valid for this order.');
 
-            return $createdOrders;
+            $paymentAttempt = null;
+            if ($paymentMethod === 'GCash') {
+                $amount = collect($createdOrders)->sum(
+                    fn (Order $order) => $order->subtotal + $order->shipping_fee - $order->discount_amount
+                );
+                $paymentAttempt = PaymentAttempt::create([
+                    'buyer_id' => $request->user()->id,
+                    'reference_number' => 'AF'.strtoupper(Str::random(24)),
+                    'amount' => number_format($amount, 2, '.', ''),
+                    'currency' => 'PHP',
+                    'status' => 'pending',
+                ]);
+                foreach ($createdOrders as $order) {
+                    $order->update(['payment_attempt_id' => $paymentAttempt->id]);
+                }
+            }
+
+            return ['orders' => $createdOrders, 'paymentAttempt' => $paymentAttempt];
         });
 
+        $payment = null;
+        if ($checkout['paymentAttempt']) {
+            $attempt = $checkout['paymentAttempt'];
+            try {
+                $providerPayment = $hitPay->createGcashPayment([
+                    'amount' => $attempt->amount,
+                    'email' => $validated['customer']['email'],
+                    'name' => $validated['customer']['fullName'],
+                    'reference_number' => $attempt->reference_number,
+                    'redirect_url' => config('hitpay.frontend_url').'/buyer/payment-return?reference_number='.urlencode($attempt->reference_number),
+                ]);
+                $attempt->update([
+                    'provider_payment_request_id' => $providerPayment['id'],
+                    'checkout_url' => $providerPayment['url'],
+                ]);
+                $payment = [
+                    'checkoutUrl' => $providerPayment['url'],
+                    'referenceNumber' => $attempt->reference_number,
+                ];
+            } catch (Throwable $exception) {
+                Log::error('HitPay payment request creation failed.', [
+                    'reference_number' => $attempt->reference_number,
+                    'exception' => $exception,
+                ]);
+                DB::transaction(function () use ($attempt, $inventory): void {
+                    $lockedAttempt = PaymentAttempt::query()->lockForUpdate()->find($attempt->id);
+                    if (! $lockedAttempt || $lockedAttempt->status !== 'pending') {
+                        return;
+                    }
+
+                    foreach ($lockedAttempt->orders()->lockForUpdate()->get() as $order) {
+                        if ($order->status === self::STATUSES[0]) {
+                            $inventory->restore($order->items);
+                            $order->update([
+                                'status' => 'Cancelled',
+                                'payment_status' => 'failed',
+                                'tracking_history' => [
+                                    ...$order->tracking_history,
+                                    [
+                                        'status' => 'Cancelled',
+                                        'at' => now()->toISOString(),
+                                        'note' => 'The payment request could not be created; reserved inventory was released.',
+                                    ],
+                                ],
+                            ]);
+                        }
+                    }
+                    $lockedAttempt->update(['status' => 'failed']);
+                });
+
+                return response()->json([
+                    'message' => 'HitPay could not start the GCash payment. No order was placed. Please try again or choose cash on delivery.',
+                ], 502);
+            }
+        }
+
         return response()->json([
-            'data' => collect($orders)->map(fn (Order $order) => $this->orderData($order)),
+            'data' => collect($checkout['orders'])->map(fn (Order $order) => $this->orderData($order->fresh())),
+            'payment' => $payment,
         ], 201);
     }
 
@@ -375,6 +515,7 @@ class OrderController extends Controller
             $product = $products->get($productId);
             if (! $product || $product->stock < $quantities[$productId] || ! $this->validSavedVariations($item['variations'] ?? [], $product->variations ?? [])) {
                 $unavailable[] = $item['name'];
+
                 continue;
             }
             $details = $product->product_details ?? [];
@@ -382,6 +523,7 @@ class OrderController extends Controller
             $maximumOrder = isset($details['maximumOrder']) ? (int) $details['maximumOrder'] : null;
             if ($quantities[$productId] < $minimumOrder || ($maximumOrder !== null && $quantities[$productId] > $maximumOrder)) {
                 $unavailable[] = $item['name'].' (order quantity limit changed)';
+
                 continue;
             }
             $variant = null;
@@ -391,6 +533,7 @@ class OrderController extends Controller
                 );
                 if (! $variant || $variant['stock'] < $variantQuantities[$productId][$this->variationKey($item['variations'] ?? [])]) {
                     $unavailable[] = $item['name'].' (selected variation unavailable)';
+
                     continue;
                 }
             }
@@ -466,24 +609,37 @@ class OrderController extends Controller
         ]);
     }
 
-    public function updateSellerStatus(Request $request, string $orderNumber): JsonResponse
-    {
+    public function updateSellerStatus(
+        Request $request,
+        string $orderNumber,
+        OrderInventoryReservation $inventory
+    ): JsonResponse {
         $application = $this->approvedApplication($request);
         $validated = $request->validate([
             'status' => ['required', Rule::in([...array_slice(self::STATUSES, 1, 5), 'Cancelled'])],
             'trackingNumber' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $order = DB::transaction(function () use ($application, $orderNumber, $validated): Order {
+        $order = DB::transaction(function () use ($application, $orderNumber, $validated, $inventory): Order {
             $order = $application->orders()
                 ->where('order_number', $orderNumber)
                 ->lockForUpdate()
                 ->firstOrFail();
             $currentIndex = array_search($order->status, self::STATUSES, true);
+            abort_if(
+                $order->payment_method === 'GCash' && $order->payment_status !== 'paid',
+                409,
+                'This order cannot be processed until the GCash payment is confirmed.'
+            );
+            abort_if(
+                $order->cancellationRequests()->where('status', 'pending')->exists(),
+                409,
+                'This order has a cancellation request under review and cannot be advanced.'
+            );
 
             if ($validated['status'] === 'Cancelled') {
                 abort_unless(in_array($order->status, ['Order placed', 'Preparing', 'Ready to ship'], true), 409, 'This order can no longer be cancelled by the seller.');
-                $this->restoreReservedInventory($order->items);
+                $inventory->restore($order->items);
             } else {
                 abort_unless(
                     $currentIndex !== false
@@ -494,8 +650,12 @@ class OrderController extends Controller
                 );
             }
 
+            $previousStatus = $order->status;
             $order->update([
                 'status' => $validated['status'],
+                'payment_status' => $validated['status'] === 'Delivered' && $order->payment_method === 'Cash on delivery'
+                    ? 'paid'
+                    : $order->payment_status,
                 'tracking_number' => $validated['trackingNumber'] ?? $order->tracking_number,
                 'tracking_history' => [
                     ...$order->tracking_history,
@@ -508,6 +668,18 @@ class OrderController extends Controller
                     ],
                 ],
             ]);
+            DB::table('order_status_history')->insert([
+                'order_id' => $order->id,
+                'from_status' => $previousStatus,
+                'to_status' => $validated['status'],
+                'changed_by' => $application->user_id,
+                'actor_type' => 'seller',
+                'note' => $validated['status'] === 'Cancelled'
+                    ? 'Order cancelled by the seller; reserved inventory was released.'
+                    : self::STATUS_NOTES[$validated['status']],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
             return $order->fresh();
         });
@@ -515,29 +687,41 @@ class OrderController extends Controller
         return response()->json(['data' => $this->orderData($order)]);
     }
 
-    public function cancel(Request $request, string $orderNumber): JsonResponse
+    public function cancel(Request $request, string $orderNumber, OrderInventoryReservation $inventory): JsonResponse
     {
-        $order = DB::transaction(function () use ($request, $orderNumber): Order {
+        $order = DB::transaction(function () use ($request, $orderNumber, $inventory): Order {
             $order = $request->user()->orders()
                 ->where('order_number', $orderNumber)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             abort_unless($order->status === self::STATUSES[0], 409, 'Only newly placed orders can be cancelled.');
+            $ordersToCancel = collect([$order]);
+            $attempt = null;
+            if ($order->payment_method === 'GCash') {
+                $attempt = PaymentAttempt::query()->lockForUpdate()->findOrFail($order->payment_attempt_id);
+                abort_unless($attempt->status === 'failed', 409, 'A GCash order can only be cancelled after HitPay reports that payment failed.');
+                $ordersToCancel = $attempt->orders()->lockForUpdate()->get();
+            }
 
-            $this->restoreReservedInventory($order->items);
-
-            $order->update([
-                'status' => 'Cancelled',
-                'tracking_history' => [
-                    ...$order->tracking_history,
-                    [
-                        'status' => 'Cancelled',
-                        'at' => now()->toISOString(),
-                        'note' => 'Order cancelled by the buyer.',
+            foreach ($ordersToCancel as $orderToCancel) {
+                if ($orderToCancel->status !== self::STATUSES[0]) {
+                    continue;
+                }
+                $inventory->restore($orderToCancel->items);
+                $orderToCancel->update([
+                    'status' => 'Cancelled',
+                    'tracking_history' => [
+                        ...$orderToCancel->tracking_history,
+                        [
+                            'status' => 'Cancelled',
+                            'at' => now()->toISOString(),
+                            'note' => 'Order cancelled by the buyer.',
+                        ],
                     ],
-                ],
-            ]);
+                ]);
+            }
+            $attempt?->update(['status' => 'cancelled']);
 
             return $order->fresh();
         });
@@ -545,41 +729,7 @@ class OrderController extends Controller
         return response()->json(['data' => $this->orderData($order)]);
     }
 
-    private function restoreReservedInventory(array $items): void
-    {
-        $groupedItems = collect($items)->groupBy(fn (array $item) =>
-            (int) substr($item['id'], strlen('seller-'))
-        );
-        foreach ($groupedItems as $productId => $productItems) {
-            $product = SellerProduct::query()->whereKey($productId)->lockForUpdate()->first();
-            if (! $product) {
-                continue;
-            }
-            $combinations = $product->variation_combinations ?? [];
-            if (! $combinations) {
-                $product->increment('stock', $productItems->sum('quantity'));
-                continue;
-            }
-            foreach ($productItems->groupBy(fn (array $item) => $this->variationKey($item['variations'] ?? [])) as $key => $variantItems) {
-                $found = false;
-                foreach ($combinations as &$variant) {
-                    if ($this->variationKey($variant['options']) === $key) {
-                        $variant['stock'] += $variantItems->sum('quantity');
-                        $found = true;
-                        break;
-                    }
-                }
-                unset($variant);
-                abort_unless($found, 409, 'A variation in this order is no longer listed, so its reserved stock cannot be restored.');
-            }
-            $product->update([
-                'variation_combinations' => $combinations,
-                'stock' => array_sum(array_column($combinations, 'stock')),
-            ]);
-        }
-    }
-
-    private function approvedApplication(Request $request): \App\Models\SellerApplication
+    private function approvedApplication(Request $request): SellerApplication
     {
         $application = $request->user()->sellerApplication()->first();
         abort_unless($application && $application->status === 'approved', 403, 'An approved seller account is required.');
@@ -590,6 +740,8 @@ class OrderController extends Controller
     private function orderData(Order $order): array
     {
         $order->loadMissing('returnRequest');
+        $order->loadMissing('cancellationRequests');
+        $order->loadMissing('refundTransactions');
 
         return [
             'id' => $order->order_number,
@@ -599,6 +751,8 @@ class OrderController extends Controller
             'subtotal' => $order->subtotal,
             'shippingFee' => $order->shipping_fee,
             'paymentMethod' => $order->payment_method,
+            'paymentStatus' => $order->payment_status,
+            'paymentUrl' => $order->paymentAttempt?->checkout_url,
             'status' => $order->status,
             'trackingHistory' => $order->tracking_history,
             'trackingNumber' => $order->tracking_number,
@@ -611,7 +765,27 @@ class OrderController extends Controller
                 'description' => $order->returnRequest->description,
                 'status' => $order->returnRequest->status,
                 'adminNote' => $order->returnRequest->admin_note,
+                'refundType' => $order->returnRequest->refund_type,
+                'requestedAmount' => (float) ($order->returnRequest->requested_amount ?? 0),
+                'refundStatus' => $order->returnRequest->refund_status,
+                'sellerResponse' => $order->returnRequest->seller_response,
             ] : null,
+            'cancellationRequests' => $order->cancellationRequests->map(fn ($cancellation) => [
+                'id' => $cancellation->id,
+                'reason' => $cancellation->reason,
+                'description' => $cancellation->description,
+                'status' => $cancellation->status,
+                'sellerResponse' => $cancellation->seller_response,
+                'adminNote' => $cancellation->admin_note,
+            ])->values(),
+            'refundTransactions' => $order->refundTransactions->map(fn ($refund) => [
+                'id' => $refund->id,
+                'paymentMethod' => $refund->payment_method,
+                'amount' => (float) $refund->amount,
+                'status' => $refund->status,
+                'providerReference' => $refund->provider_reference,
+                'confirmedAt' => $refund->confirmed_at,
+            ])->values(),
             'reviews' => ProductReview::query()
                 ->where('order_id', $order->id)
                 ->pluck('seller_product_id')
@@ -649,7 +823,9 @@ class OrderController extends Controller
             ->with('sellerApplication');
         if (! empty($validated['code'])) {
             $discountQuery->where('code', strtoupper($validated['code']));
-            $discounts = $discountQuery->get();
+            $discounts = $discountQuery->get()
+                ->filter(fn (SellerDiscount $discount) => app(SellerPromotionEligibility::class)->allows($discount->sellerApplication))
+                ->values();
         } else {
             $discounts = $request->user()->claimedDiscounts()
                 ->whereIn('seller_application_id', $sellerIds)
@@ -658,7 +834,9 @@ class OrderController extends Controller
                 ->where(fn ($query) => $query->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
                 ->where(fn ($query) => $query->whereNull('max_uses')->orWhereColumn('uses', '<', 'max_uses'))
                 ->with('sellerApplication')
-                ->get();
+                ->get()
+                ->filter(fn (SellerDiscount $discount) => app(SellerPromotionEligibility::class)->allows($discount->sellerApplication))
+                ->values();
         }
 
         $eligible = $discounts->map(function (SellerDiscount $candidate) use ($products, $productIds): array {

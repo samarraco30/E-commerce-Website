@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#f1e8df"/>
+  <path d="M27 33h27v22a8 8 0 0 1-8 8h-11a8 8 0 0 1-8-8V33Zm27 5h5a7 7 0 0 1 0 14h-5" fill="#fff" stroke="#795642" stroke-width="3"/>
+  <path d="M34 27c-4-5 3-6 0-11m10 11c-4-5 3-6 0-11" fill="none" stroke="#ae8060" stroke-linecap="round" stroke-width="2.5"/>
+  <text x="88" y="38" fill="#5c4131" font-family="Georgia,serif" font-size="20" font-weight="700">LOCAL COFFEE</text>
+  <text x="89" y="58" fill="#5c4131" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="2">SHOPS</text>
+</svg>

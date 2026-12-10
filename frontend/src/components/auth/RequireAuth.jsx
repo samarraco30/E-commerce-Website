@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import api from '../../services/api'
+import PageLoader from '../common/PageLoader'
 import {
   clearAuthSession,
   getAuthUser,
@@ -61,7 +62,7 @@ export default function RequireAuth({ children, adminOnly = false }) {
   }
 
   if (adminOnly && checkingUser) {
-    return <p role="status">Verifying administrator access...</p>
+    return <PageLoader label="Verifying administrator access" />
   }
 
   if (adminOnly && verificationError) {

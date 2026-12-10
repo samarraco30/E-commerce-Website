@@ -1,25 +1,32 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Heart,
   MapPin,
+  Maximize2,
+  MessageCircle,
   Minus,
   Plus,
   RotateCcw,
   ShieldCheck,
-  ShoppingBag,
   ShoppingCart,
   Star,
   Store,
   Truck,
+  X,
   ZoomIn
 } from 'lucide-react'
 import { useCart } from '../../context/useCart'
 import { requireLogin } from '../../utils/auth'
 import api from '../../services/api'
-import products from '../../data/products'
+import { normalizeMarketplaceProduct } from '../../utils/productImages'
+import { useWishlist } from '../../context/useWishlist'
+import PageLoader from '../../components/common/PageLoader'
+import ConversationInbox from '../../components/messaging/ConversationInbox'
 import '../../styles/buyer/buyer-product-details.css'
 
 const formatPrice = price => `₱${Number(price).toLocaleString('en-PH', {
@@ -42,8 +49,18 @@ function RatingStars({ rating, size = 15 }) {
   )
 }
 
+function maskReviewerName(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean)
+
+  if (!words.length) return 'Verified buyer'
+
+  return words
+    .map(word => `${Array.from(word)[0]}${'*'.repeat(Math.max(0, Array.from(word).length - 1))}`)
+    .join(' ')
+}
+
 function ProductReview({ review }) {
-  const reviewer = review.buyer || review.reviewer || 'Verified buyer'
+  const reviewer = maskReviewerName(review.buyer || review.reviewer)
   const createdAt = review.createdAt
     ? new Date(review.createdAt).toLocaleDateString('en-PH', {
         year: 'numeric',
@@ -83,43 +100,104 @@ export default function ProductDetails({ productId }) {
   const navigate = useNavigate()
   const { id } = useParams()
   const resolvedId = String(productId ?? id ?? '')
-  const isSellerProduct = resolvedId.startsWith('seller-')
-  const sampleProduct = products.find(item => String(item.id) === resolvedId)
+  const normalizedId = resolvedId.replace(/^seller-/, '')
+  const marketplaceProductId = resolvedId.startsWith('seller-')
+    ? resolvedId
+    : `seller-${resolvedId}`
 
   const [sellerProduct, setSellerProduct] = useState(null)
-  const [productLoading, setProductLoading] = useState(isSellerProduct)
+  const [marketplaceProducts, setMarketplaceProducts] = useState([])
+  const [productLoading, setProductLoading] = useState(true)
   const [productError, setProductError] = useState('')
   const [reviews, setReviews] = useState([])
-  const [reviewsLoading, setReviewsLoading] = useState(isSellerProduct)
+  const [reviewsLoading, setReviewsLoading] = useState(true)
   const [reviewsError, setReviewsError] = useState('')
   const [selectedImage, setSelectedImage] = useState(0)
   const [isZoomed, setIsZoomed] = useState(false)
+  const [isGalleryOpen, setIsGalleryOpen] = useState(false)
   const [quantity, setQuantity] = useState(1)
-  const [wishlisted, setWishlisted] = useState(false)
   const [cartError, setCartError] = useState('')
   const [added, setAdded] = useState(false)
   const [selectedVariations, setSelectedVariations] = useState({})
   const [variantQuantities, setVariantQuantities] = useState({})
   const [ratingFilter, setRatingFilter] = useState(0)
+  const [activeInfoTab, setActiveInfoTab] = useState('description')
+  const [chatOpen, setChatOpen] = useState(false)
+  const [showPurchaseDock, setShowPurchaseDock] = useState(false)
+  const [isCompactViewport, setIsCompactViewport] = useState(
+    () => window.matchMedia('(max-width: 900px)').matches
+  )
+  const inlinePurchaseActionsRef = useRef(null)
+  const product = sellerProduct
+  const { isWishlisted, toggleProduct } = useWishlist()
+  const wishlisted = product ? isWishlisted(product.id) : false
 
   useEffect(() => {
-    if (!isSellerProduct) return undefined
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+  }, [resolvedId])
 
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 900px)')
+    const updateViewport = event => setIsCompactViewport(event.matches)
+
+    mediaQuery.addEventListener('change', updateViewport)
+    return () => mediaQuery.removeEventListener('change', updateViewport)
+  }, [])
+
+  useEffect(() => {
+    const purchaseActions = inlinePurchaseActionsRef.current
+    if (!purchaseActions) return undefined
+    if (isCompactViewport) return undefined
+    if (!window.IntersectionObserver) {
+      const updateVisibility = () => {
+        const bounds = purchaseActions.getBoundingClientRect()
+        setShowPurchaseDock(
+          bounds.bottom <= 0 ||
+          bounds.top >= window.innerHeight - 88
+        )
+      }
+      const initialFrame = window.requestAnimationFrame(updateVisibility)
+      window.addEventListener('scroll', updateVisibility, { passive: true })
+      window.addEventListener('resize', updateVisibility)
+
+      return () => {
+        window.cancelAnimationFrame(initialFrame)
+        window.removeEventListener('scroll', updateVisibility)
+        window.removeEventListener('resize', updateVisibility)
+      }
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      setShowPurchaseDock(!entry.isIntersecting)
+    }, {
+      rootMargin: '0px 0px -88px 0px',
+      threshold: 0.1
+    })
+
+    observer.observe(purchaseActions)
+    return () => observer.disconnect()
+  }, [isCompactViewport, product])
+
+  const toggleWishlist = () => {
+    if (product) toggleProduct(product)
+  }
+
+  useEffect(() => {
     let active = true
     api.get('/marketplace/products')
       .then(({ data }) => {
         if (!active) return
-        const foundProduct = data.data.find(item => String(item.id) === resolvedId)
+        const normalizedProducts = data.data.map(normalizeMarketplaceProduct)
+        setMarketplaceProducts(normalizedProducts)
+        const foundProduct = normalizedProducts.find(item =>
+          String(item.id).replace(/^seller-/, '') === normalizedId
+        )
         if (!foundProduct) {
           setProductError('This product is no longer available.')
           return
         }
         setSellerProduct({
           ...foundProduct,
-          images: foundProduct.images?.length
-            ? foundProduct.images
-            : [foundProduct.imageUrl].filter(Boolean),
-          unit: foundProduct.unit || 'per item',
           details: foundProduct.details || {},
           variations: foundProduct.variations || [],
           variationCombinations: foundProduct.variationCombinations || []
@@ -140,9 +218,7 @@ export default function ProductDetails({ productId }) {
     return () => {
       active = false
     }
-  }, [isSellerProduct, resolvedId])
-
-  const product = isSellerProduct ? sellerProduct : sampleProduct
+  }, [normalizedId])
 
   const effectiveVariations = Object.fromEntries(
     (product?.variations || []).map(group => [
@@ -152,13 +228,39 @@ export default function ProductDetails({ productId }) {
         : group.options?.[0] || ''
     ])
   )
-  const images = product?.images?.length ? product.images.slice(0, 5) : []
+  const images = useMemo(
+    () => product?.images?.length ? product.images.slice(0, 5) : [],
+    [product]
+  )
 
   useEffect(() => {
-    if (!isSellerProduct || !product) return undefined
+    if (!isGalleryOpen) return undefined
+
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') setIsGalleryOpen(false)
+      if (event.key === 'ArrowLeft') {
+        setSelectedImage(index => (index - 1 + images.length) % images.length)
+      }
+      if (event.key === 'ArrowRight') {
+        setSelectedImage(index => (index + 1) % images.length)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [images.length, isGalleryOpen])
+
+  useEffect(() => {
+    if (!product) return undefined
 
     let active = true
-    api.get(`/marketplace/products/${encodeURIComponent(resolvedId)}/reviews`)
+    api.get(`/marketplace/products/${encodeURIComponent(marketplaceProductId)}/reviews`)
       .then(({ data }) => {
         if (active) setReviews(data.data)
       })
@@ -177,7 +279,7 @@ export default function ProductDetails({ productId }) {
     return () => {
       active = false
     }
-  }, [isSellerProduct, product, resolvedId])
+  }, [marketplaceProductId, product])
 
   const variationCombination = useMemo(() => (
     product?.variationCombinations?.find(combination =>
@@ -247,13 +349,12 @@ export default function ProductDetails({ productId }) {
       ]
     : [selectedPrice, selectedPrice]
   const minimumOrder = Math.max(1, Number(product?.details?.minimumOrder || 1))
-  const purchaseQuantity = quantityVariation ? variantUnitCount : quantity
   const purchaseSubtotal = quantityVariation
     ? variantSubtotal
     : selectedPrice * quantity
   const averageRating = reviews.length
     ? reviews.reduce((total, review) => total + Number(review.rating), 0) / reviews.length
-    : isSellerProduct ? Number(product?.rating || 0) : 0
+    : Number(product?.rating || 0)
   const reviewCounts = useMemo(() => (
     Object.fromEntries([5, 4, 3, 2, 1].map(rating => [
       rating,
@@ -264,28 +365,26 @@ export default function ProductDetails({ productId }) {
     ? reviews.filter(review => Number(review.rating) === ratingFilter)
     : reviews
   const relatedProducts = useMemo(() => {
-    const candidates = [
-      ...products.filter(item => String(item.id) !== resolvedId),
-      ...(sellerProduct ? [] : [])
-    ]
-    return candidates
+    return marketplaceProducts
+      .filter(item => String(item.id).replace(/^seller-/, '') !== normalizedId)
       .sort((left, right) =>
         Number(right.category === product?.category) -
         Number(left.category === product?.category)
       )
-      .slice(0, 4)
-  }, [product?.category, resolvedId, sellerProduct])
+      .slice(0, 5)
+  }, [marketplaceProducts, normalizedId, product?.category])
 
   const setVariation = (name, value) => {
     setSelectedVariations(current => ({ ...current, [name]: value }))
     setAdded(false)
   }
 
-  const handlePurchase = (buyNow = false) => {
+  const handlePurchase = ({ goToCheckout = false } = {}) => {
     setCartError('')
     if (!requireLogin(navigate, `/buyer/products/${resolvedId}`)) return
 
     try {
+      let checkoutCartKeys = []
       if (quantityVariation) {
         if (variantUnitCount < minimumOrder) {
           setCartError(`Choose at least ${minimumOrder} ${product.unit} in total.`)
@@ -311,12 +410,28 @@ export default function ProductDetails({ productId }) {
           },
           quantity: row.quantity
         }))
-        const wasAdded = addItems(entries)
+        checkoutCartKeys = entries.map(({ product: cartProduct }) => (
+          `${cartProduct.id}:${JSON.stringify(cartProduct.selectedVariations || [])}`
+        ))
+        const wasAdded = addItems(entries, { showNotice: !goToCheckout })
         if (!wasAdded) {
           setCartError('Sign in before adding this product to your cart.')
           return
         }
       } else {
+        const maximumOrder = Math.min(
+          selectedStock,
+          Number(product.details?.maximumOrder || selectedStock)
+        )
+        if (quantity < minimumOrder) {
+          setCartError(`Choose at least ${minimumOrder} ${product.unit}.`)
+          return
+        }
+        if (quantity > maximumOrder) {
+          setCartError(`The maximum order for this product is ${maximumOrder}.`)
+          return
+        }
+
         const cartProduct = {
           ...product,
           stock: selectedStock,
@@ -325,21 +440,38 @@ export default function ProductDetails({ productId }) {
             .map(([name, value]) => ({ name, value })),
           variantSku: variationCombination?.sku
         }
-        const wasAdded = addItem(cartProduct, quantity)
+        checkoutCartKeys = [
+          `${cartProduct.id}:${JSON.stringify(cartProduct.selectedVariations || [])}`
+        ]
+        const wasAdded = addItem(cartProduct, quantity, { showNotice: !goToCheckout })
         if (!wasAdded) {
           setCartError('Sign in before adding this product to your cart.')
           return
         }
       }
       setAdded(true)
-      if (buyNow) navigate('/buyer/checkout')
+      if (goToCheckout) {
+        navigate('/buyer/cart', {
+          state: {
+            checkoutDetailsOpen: true,
+            openCheckoutForm: true,
+            selectedCartKeys: checkoutCartKeys
+          }
+        })
+      }
     } catch (error) {
       setCartError(error.message || 'This product could not be added to your cart.')
     }
   }
 
+  const handleMessageSeller = () => {
+    const messagesPath = `/buyer/messages?seller=${encodeURIComponent(product.sellerId)}&shop=${encodeURIComponent(product.seller || '')}`
+    if (!requireLogin(navigate, messagesPath)) return
+    setChatOpen(true)
+  }
+
   if (productLoading) {
-    return <div className="buyer-product-state" role="status">Loading product details…</div>
+    return <PageLoader label="Loading product details" />
   }
 
   if (!product) {
@@ -393,35 +525,92 @@ export default function ProductDetails({ productId }) {
                 aria-label={`Show product image ${index + 1}`}
                 aria-pressed={selectedImage === index}
               >
-                <img src={image} alt="" />
+                <img
+                  src={image}
+                  alt=""
+                  data-fallback-src={product.fallbackImage}
+                />
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className={`product-main-image ${isZoomed ? 'is-zoomed' : ''}`}
-            onClick={() => setIsZoomed(value => !value)}
-            aria-label={isZoomed ? 'Zoom out of product image' : 'Zoom in on product image'}
-          >
-            {images[selectedImage] && (
-              <img src={images[selectedImage]} alt={product.name} />
+          <div className="product-gallery-stage">
+            <button
+              type="button"
+              className={`product-main-image ${isZoomed ? 'is-zoomed' : ''}`}
+              onClick={() => setIsZoomed(value => !value)}
+              aria-label={isZoomed ? 'Zoom out of product image' : 'Zoom in on product image'}
+            >
+              {images[selectedImage] && (
+                <img
+                  src={images[selectedImage]}
+                  alt={product.name}
+                  data-fallback-src={product.fallbackImage}
+                />
+              )}
+              <span className="product-image-zoom-hint">
+                <ZoomIn size={15} />
+                {isZoomed ? 'Click to zoom out' : 'Click to zoom'}
+              </span>
+            </button>
+            {images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="product-gallery-arrow product-gallery-previous"
+                  onClick={() => {
+                    setSelectedImage(index => (index - 1 + images.length) % images.length)
+                    setIsZoomed(false)
+                  }}
+                  aria-label="Previous product image"
+                >
+                  <ChevronLeft size={20} />
+                </button>
+                <button
+                  type="button"
+                  className="product-gallery-arrow product-gallery-next"
+                  onClick={() => {
+                    setSelectedImage(index => (index + 1) % images.length)
+                    setIsZoomed(false)
+                  }}
+                  aria-label="Next product image"
+                >
+                  <ChevronRight size={20} />
+                </button>
+              </>
             )}
-            <span className="product-image-zoom-hint">
-              <ZoomIn size={15} />
-              {isZoomed ? 'Click to zoom out' : 'Click to zoom'}
-            </span>
-          </button>
+            {images.length > 0 && (
+              <button
+                type="button"
+                className="product-gallery-expand"
+                onClick={() => setIsGalleryOpen(true)}
+                aria-label="Open full-screen product image"
+              >
+                <Maximize2 size={16} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="product-purchase-panel">
           <div className="product-eyebrow">{product.category}</div>
           <h1>{product.name}</h1>
 
-          <a className="product-rating-summary" href="#customer-reviews">
+          <button
+            type="button"
+            className="product-rating-summary"
+            onClick={() => {
+              setActiveInfoTab('reviews')
+              document.getElementById('customer-reviews')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start'
+              })
+            }}
+          >
             <RatingStars rating={averageRating} />
             <strong>{averageRating ? averageRating.toFixed(1) : 'New'}</strong>
             <span>({reviews.length} reviews)</span>
-          </a>
+            {selectedStock > 0 && <span className="product-rating-stock">{selectedStock} available</span>}
+          </button>
 
           <div className="product-price-block">
             <strong>
@@ -434,8 +623,6 @@ export default function ProductDetails({ productId }) {
             )}
             <span>{product.unit}</span>
           </div>
-
-          <p className="product-short-description">{product.description}</p>
 
           {selectableVariations.map(group => (
             <fieldset className="product-variation" key={group.name}>
@@ -468,8 +655,9 @@ export default function ProductDetails({ productId }) {
               {variantRows.map(row => (
                 <div className="product-variant-quantity-row" key={row.key}>
                   <img
-                    src={row.image}
+                    src={row.image || product.fallbackImage}
                     alt=""
+                    data-fallback-src={product.fallbackImage}
                     className="product-variant-image"
                   />
                   <div className="product-variant-description">
@@ -551,77 +739,151 @@ export default function ProductDetails({ productId }) {
             </>
           )}
 
-          <button
-            type="button"
-            className={`product-wishlist ${wishlisted ? 'is-active' : ''}`}
-            onClick={() => setWishlisted(value => !value)}
-            aria-pressed={wishlisted}
-          >
-            <Heart size={17} fill={wishlisted ? 'currentColor' : 'none'} />
-            {wishlisted ? 'Saved to wishlist' : 'Add to wishlist'}
-          </button>
-          {cartError && <p className="product-cart-error" role="alert">{cartError}</p>}
-
-          <div className="product-policies">
-            <div>
-              <Truck size={19} />
-              <span>
-                <strong>Shipping</strong>
-                {details.shippingNotes || product.storefront?.shippingPolicy || 'Ships from Sta. Maria, Bulacan. Estimated delivery: 3–5 business days.'}
-              </span>
-            </div>
-            <div>
-              <RotateCcw size={19} />
-              <span>
-                <strong>Returns &amp; refunds</strong>
-                {product.storefront?.returnPolicy || 'Contact the seller if your order arrives damaged or differs from its listing. Return eligibility depends on marketplace policy.'}
-              </span>
-            </div>
-            <div>
-              <ShieldCheck size={19} />
-              <span>
-                <strong>Shop with confidence</strong>
-                Local seller listing from Sta. Maria, Bulacan.
-              </span>
-            </div>
+          <div className="product-inline-purchase-actions" ref={inlinePurchaseActionsRef}>
+            <button
+              type="button"
+              className="product-add-to-cart"
+              onClick={() => handlePurchase()}
+              disabled={quantityVariation ? variantUnitCount < 1 : selectedStock < 1}
+            >
+              <ShoppingCart size={17} />
+              {added ? 'Added to Cart' : 'Add to Cart'}
+            </button>
+            <button
+              type="button"
+              className="product-buy-now"
+              onClick={() => handlePurchase({ goToCheckout: true })}
+              disabled={quantityVariation ? variantUnitCount < 1 : selectedStock < 1}
+            >
+              Buy Now
+            </button>
+            {cartError && !showPurchaseDock && (
+              <p className="product-cart-error" role="alert">{cartError}</p>
+            )}
           </div>
 
           <div className="product-seller">
             <span className="product-seller-icon"><Store size={20} /></span>
-            <span>
+            <span className="product-seller-info">
               <small>Sold by</small>
-              <strong>{product.seller || 'ALT F4 local seller'}</strong>
+              <strong>
+                {product.seller || 'Tuklas local seller'}
+                <Check size={13} aria-label="Marketplace seller" />
+              </strong>
               <small><MapPin size={12} />{product.location || 'Sta. Maria, Bulacan'}</small>
             </span>
-            <Check size={17} aria-label="Marketplace seller" />
+            <span className="product-seller-actions">
+              {product.sellerId && (
+                <button
+                  type="button"
+                  className="product-message-seller"
+                  onClick={handleMessageSeller}
+                >
+                  <MessageCircle size={14} />
+                  Chat Now
+                </button>
+              )}
+              {product.seller && (
+                <Link
+                  className="product-visit-store"
+                  to={`/buyer/store/${encodeURIComponent(product.sellerId)}`}
+                >
+                  Visit Store
+                </Link>
+              )}
+            </span>
           </div>
         </div>
       </section>
 
-      <section className="product-information-sections" aria-label="More about this product">
-        <article className="product-info-card">
-          <h2>Detailed product description</h2>
-          <p>{product.description}</p>
-          {details.productStory && <p>{details.productStory}</p>}
-        </article>
+      <section className="product-information-layout" id="customer-reviews" aria-label="More about this product">
+        <div className="product-information-main">
+          <div className="product-information-tabs">
+            <div className="product-information-tab-list" role="tablist" aria-label="Product information">
+              <button
+                type="button"
+                id="product-description-tab"
+                role="tab"
+                aria-selected={activeInfoTab === 'description'}
+                aria-controls="product-information-panel"
+                className={activeInfoTab === 'description' ? 'is-active' : ''}
+                onClick={() => setActiveInfoTab('description')}
+              >
+                Description
+              </button>
+              <button
+                type="button"
+                id="product-reviews-tab"
+                role="tab"
+                aria-selected={activeInfoTab === 'reviews'}
+                aria-controls="product-information-panel"
+                className={activeInfoTab === 'reviews' ? 'is-active' : ''}
+                onClick={() => setActiveInfoTab('reviews')}
+              >
+                Reviews ({reviews.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`product-wishlist product-tabs-wishlist ${wishlisted ? 'is-active' : ''}`}
+              onClick={toggleWishlist}
+              aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+              aria-pressed={wishlisted}
+            >
+              <Heart size={17} fill={wishlisted ? 'currentColor' : 'none'} />
+            </button>
+          </div>
 
-        <article className="product-info-card">
-          <h2>Product specifications</h2>
-          {specifications.length ? (
-            <dl className="product-specifications">
-              {specifications.map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
+          <div
+            id="product-information-panel"
+            className="product-information-panel"
+            role="tabpanel"
+            aria-labelledby={activeInfoTab === 'description' ? 'product-description-tab' : 'product-reviews-tab'}
+          >
+            {activeInfoTab === 'description' ? (
+              <article className="product-info-card product-description-card">
+                <h2>Product description</h2>
+                <p>{product.description || 'The seller has not added a product description yet.'}</p>
+                {details.productStory && <p>{details.productStory}</p>}
+                <div className="product-description-highlights">
+                  {(details.originBarangay || details.producerName || product.location) && (
+                    <article>
+                      <h3>
+                        {details.originBarangay || details.producerName
+                          ? 'Product origin'
+                          : 'Seller location'}
+                      </h3>
+                      <p>
+                        {[details.originBarangay, details.producerName, product.location]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </article>
+                  )}
+                  {(details.productionMethod || details.packagingType || details.shelfLife) && (
+                    <article>
+                      <h3>Product details</h3>
+                      <p>
+                        {[details.productionMethod, details.packagingType, details.shelfLife]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </article>
+                  )}
                 </div>
-              ))}
-            </dl>
-          ) : (
-            <p>Product specifications have not been provided by the seller.</p>
-          )}
-        </article>
-
-        <section className="product-info-card product-reviews-section" id="customer-reviews">
+                {specifications.length > 0 && (
+                  <dl className="product-specifications">
+                    {specifications.map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </article>
+            ) : (
+              <section className="product-info-card product-reviews-section">
           <div className="product-reviews-header">
             <div>
               <span className="product-section-eyebrow">From the community</span>
@@ -675,7 +937,36 @@ export default function ProductDetails({ productId }) {
               </div>
             </div>
           )}
-        </section>
+              </section>
+            )}
+          </div>
+        </div>
+
+        <aside className="product-delivery-card" aria-label="Delivery timeline and seller information">
+          <h2><Truck size={17} /> Delivery Timeline</h2>
+          <div className="product-delivery-item">
+            <MapPin size={15} />
+            <span><strong>Shipping from</strong>{product.location || 'Seller location not provided'}</span>
+          </div>
+          <div className="product-delivery-item">
+            <Truck size={15} />
+            <span>
+              <strong>Delivery estimate</strong>
+              {details.shippingNotes || product.storefront?.shippingPolicy || 'Shipping options and estimated delivery are shown at checkout.'}
+            </span>
+          </div>
+          <div className="product-delivery-item">
+            <RotateCcw size={15} />
+            <span>
+              <strong>Returns &amp; refunds</strong>
+              {product.storefront?.returnPolicy || 'Contact the seller if there is an issue with your order.'}
+            </span>
+          </div>
+          <div className="product-delivery-assurance">
+            <ShieldCheck size={16} />
+            Product details are provided by the seller.
+          </div>
+        </aside>
       </section>
 
       {relatedProducts.length > 0 && (
@@ -694,7 +985,11 @@ export default function ProductDetails({ productId }) {
                 key={related.id}
                 to={`/buyer/products/${related.id}`}
               >
-                <img src={related.images?.[0]} alt={related.name} />
+                <img
+                  src={related.images?.[0]}
+                  alt={related.name}
+                  data-fallback-src={related.fallbackImage}
+                />
                 <span>{related.category}</span>
                 <strong>{related.name}</strong>
                 <span className="product-related-price">{formatPrice(related.price)}</span>
@@ -704,23 +999,38 @@ export default function ProductDetails({ productId }) {
         </section>
       )}
 
-      <div className="product-purchase-dock">
-        <div className="product-purchase-dock-summary">
-          <span>
-            {quantityVariation ? 'Selected items' : 'Quantity'}
-            <small>
-              {purchaseQuantity} {product.unit}
-              {minimumOrder > 1 ? ` · minimum ${minimumOrder}` : ''}
-            </small>
-          </span>
-          <strong>{formatPrice(purchaseSubtotal)}</strong>
+      {chatOpen && (
+        <div
+          className="product-chat-popup"
+          role="dialog"
+          aria-modal="false"
+          aria-label={`Chat with ${product.seller || 'seller'}`}
+        >
+          <ConversationInbox
+            mode="buyer"
+            initialSellerId={String(product.sellerId)}
+            initialSellerName={product.seller || ''}
+            compact
+            onClose={() => setChatOpen(false)}
+          />
+        </div>
+      )}
+
+      <div
+        className={`product-purchase-dock ${showPurchaseDock || isCompactViewport ? 'is-visible' : ''}`}
+        aria-hidden={!(showPurchaseDock || isCompactViewport)}
+      >
+        <div className="product-purchase-dock-summary" aria-live="polite">
+          <span className="product-purchase-dock-label">Total price</span>
+          <strong className="product-purchase-dock-value">{formatPrice(purchaseSubtotal)}</strong>
         </div>
         <div className="product-purchase-dock-actions">
           <button
             type="button"
             className="product-add-to-cart"
-            onClick={() => handlePurchase(false)}
+            onClick={() => handlePurchase()}
             disabled={quantityVariation ? variantUnitCount < 1 : selectedStock < 1}
+            tabIndex={showPurchaseDock || isCompactViewport ? 0 : -1}
           >
             <ShoppingCart size={17} />
             {added ? 'Added to Cart' : 'Add to Cart'}
@@ -728,14 +1038,67 @@ export default function ProductDetails({ productId }) {
           <button
             type="button"
             className="product-buy-now"
-            onClick={() => handlePurchase(true)}
+            onClick={() => handlePurchase({ goToCheckout: true })}
             disabled={quantityVariation ? variantUnitCount < 1 : selectedStock < 1}
+            tabIndex={showPurchaseDock || isCompactViewport ? 0 : -1}
           >
-            <ShoppingBag size={17} />
             Buy Now
           </button>
         </div>
+        {(showPurchaseDock || isCompactViewport) && cartError && (
+          <p className="product-purchase-dock-error" role="alert">{cartError}</p>
+        )}
       </div>
+
+      {isGalleryOpen && (
+        <div
+          className="product-image-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Product image preview"
+          onClick={event => {
+            if (event.target === event.currentTarget) setIsGalleryOpen(false)
+          }}
+        >
+          <button
+            type="button"
+            className="product-lightbox-close"
+            onClick={() => setIsGalleryOpen(false)}
+            aria-label="Close image preview"
+          >
+            <X size={22} />
+          </button>
+          {images.length > 1 && (
+            <button
+              type="button"
+              className="product-lightbox-arrow product-lightbox-previous"
+              onClick={() => setSelectedImage(index => (index - 1 + images.length) % images.length)}
+              aria-label="Previous product image"
+            >
+              <ChevronLeft size={26} />
+            </button>
+          )}
+          <img
+            className="product-lightbox-image"
+            src={images[selectedImage]}
+            alt={product.name}
+            data-fallback-src={product.fallbackImage}
+          />
+          {images.length > 1 && (
+            <button
+              type="button"
+              className="product-lightbox-arrow product-lightbox-next"
+              onClick={() => setSelectedImage(index => (index + 1) % images.length)}
+              aria-label="Next product image"
+            >
+              <ChevronRight size={26} />
+            </button>
+          )}
+          <span className="product-lightbox-count">
+            {selectedImage + 1} / {images.length}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

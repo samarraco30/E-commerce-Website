@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ProductReview;
 use App\Models\SellerDiscount;
+use App\Services\SellerPromotionEligibility;
 use App\Models\SellerApplication;
 use App\Models\SellerProduct;
 use Illuminate\Http\JsonResponse;
@@ -12,22 +13,58 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SellerController extends Controller
 {
+    private const SANTA_MARIA_BARANGAYS = [
+        'Bagbaguin',
+        'Balasing',
+        'Buenavista',
+        'Bulac',
+        'Camangyanan',
+        'Catmon',
+        'Caypombo',
+        'Caysio',
+        'Guyong',
+        'Lalakhan',
+        'Mag-asawang Sapa',
+        'Mahabang Parang',
+        'Manggahan',
+        'Parada',
+        'Poblacion',
+        'Pulong Buhangin',
+        'San Gabriel',
+        'San Jose Patag',
+        'San Vicente',
+        'Santa Clara',
+        'Santa Cruz',
+        'Silangan',
+        'Sto. Tomas',
+        'Tumana',
+    ];
+
     private const CATEGORIES = [
         'Agricultural Products',
         'Food & Beverages',
         'Local Delicacies',
         'Handicrafts',
-        'Poultry & Chicken',
+        'Poultry & Livestock',
         'Pasalubong',
+    ];
+
+    private const GOVERNMENT_ID_TYPES = [
+        'Philippine National ID (PhilSys)',
+        "Driver's License (LTO)",
+        'Philippine Passport',
+        'UMID / SSS ID',
     ];
 
     private const DOCUMENT_FIELDS = [
         'governmentId',
         'proofBusinessAddress',
+        'customerTransactionScreenshots',
         'leaseContract',
         'locationSketch',
         'businessRegistration',
@@ -47,6 +84,171 @@ class SellerController extends Controller
             'data' => $application ? $this->applicationData($application) : null,
             'testingAvailable' => app()->environment('local'),
         ]);
+    }
+
+    public function saveProgressDraft(Request $request): JsonResponse
+    {
+        $stepInput = $request->validate([
+            'completedStep' => ['required', 'integer', Rule::in([1, 4])],
+        ]);
+        $completedStep = (int) $stepInput['completedStep'];
+        $user = $request->user();
+        $existing = $user->sellerApplication()->first();
+        abort_if(
+            $existing && ! in_array($existing->status, ['draft', 'rejected'], true),
+            409,
+            'An application is already being reviewed or approved.'
+        );
+
+        if ($completedStep === 1) {
+            $existingDocuments = $existing?->documents ?? [];
+            $existingDetails = $existing?->application_data ?? [];
+            $governmentIdStatus = $existingDetails['documentStatuses']['governmentId'] ?? '';
+            $governmentIdTypeChanged = isset($existingDetails['governmentIdType'])
+                && $existingDetails['governmentIdType'] !== $request->input('governmentIdType');
+            $governmentIdRequired = empty($existingDocuments['governmentId'])
+                || in_array($governmentIdStatus, ['rejected', 'resubmission_required'], true)
+                || $governmentIdTypeChanged;
+            $validated = $request->validate([
+                'firstName' => ['required', 'string', 'max:80'],
+                'middleName' => ['nullable', 'string', 'max:80'],
+                'lastName' => ['required', 'string', 'max:80'],
+                'dateOfBirth' => ['required', 'date', 'before_or_equal:'.now()->subYears(18)->toDateString()],
+                'gender' => ['nullable', Rule::in(['male', 'female', 'prefer_not_to_say'])],
+                'emailAddress' => ['required', 'email', 'max:255'],
+                'contactNumber' => ['required', 'string', 'regex:/^[0-9]{11}$/'],
+                'governmentIdType' => ['required', 'string', Rule::in(self::GOVERNMENT_ID_TYPES)],
+                'governmentId' => [
+                    $governmentIdRequired ? 'required' : 'nullable',
+                    'file',
+                    'mimes:pdf,jpg,jpeg,png',
+                    'max:5120',
+                ],
+            ], [
+                'dateOfBirth.before_or_equal' => 'You must be at least 18 years old to apply as a seller.',
+                'contactNumber.regex' => 'Enter a contact number using exactly 11 digits.',
+                'governmentId.required' => 'Please upload a photo or scan of your government ID.',
+                'governmentId.mimes' => 'Unsupported government ID file format.',
+                'governmentId.max' => 'Government ID file must not exceed 5 MB.',
+            ]);
+        } else {
+            $existingDetails = $existing?->application_data ?? [];
+            abort_unless(
+                (int) ($existingDetails['registrationStep'] ?? 0) >= 4
+                    && ! empty($existingDetails['businessType'])
+                    && ! empty($existingDetails['pickupAddress']),
+                409,
+                'Complete the shop profile and verification steps before saving payout details.'
+            );
+            $validated = $request->validate([
+                'payoutMethod' => ['required', Rule::in(['gcash'])],
+                'payoutAccountName' => ['required', 'string', 'max:180'],
+                'payoutBank' => ['required', Rule::in(['GCash'])],
+                'payoutAccountNumber' => ['required', 'string', 'max:120'],
+                'fulfillmentOptions' => ['required', 'array', 'min:1', 'max:1'],
+                'fulfillmentOptions.*' => [
+                    'required',
+                    'string',
+                    'distinct',
+                    Rule::in(['delivery']),
+                ],
+            ], [
+                'fulfillmentOptions.required' => 'Choose at least one fulfillment option.',
+                'fulfillmentOptions.min' => 'Choose at least one fulfillment option.',
+            ]);
+        }
+
+        $progressFields = $completedStep === 1
+            ? [
+                'firstName',
+                'middleName',
+                'lastName',
+                'dateOfBirth',
+                'gender',
+                'emailAddress',
+                'contactNumber',
+                'governmentIdType',
+            ]
+            : [
+                'payoutMethod',
+                'payoutAccountName',
+                'payoutBank',
+                'payoutAccountNumber',
+                'fulfillmentOptions',
+            ];
+        $progressData = collect($validated)
+            ->only($progressFields)
+            ->map(fn ($value) => is_string($value) ? trim($value) : $value)
+            ->all();
+
+        $application = DB::transaction(function () use ($user, $progressData, $completedStep) {
+            $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->firstOrFail();
+            $application = $user->sellerApplication()->lockForUpdate()->first();
+            abort_if(
+                $application && ! in_array($application->status, ['draft', 'rejected'], true),
+                409,
+                'An application is already being reviewed or approved.'
+            );
+
+            $existingDetails = $application?->application_data ?? [];
+            if ($completedStep === 4) {
+                abort_unless(
+                    (int) ($existingDetails['registrationStep'] ?? 0) >= 4
+                        && ! empty($existingDetails['businessType'])
+                        && ! empty($existingDetails['pickupAddress']),
+                    409,
+                    'Complete the shop profile and verification steps before saving payout details.'
+                );
+            }
+
+            $details = array_replace($existingDetails, $progressData, [
+                'registrationStatus' => 'in_progress',
+                'registrationStep' => $completedStep + 1,
+            ]);
+            $attributes = [
+                'shop_name' => $application?->shop_name ?? '',
+                'category' => $application?->category ?? '',
+                'status' => 'draft',
+                'application_data' => $details,
+            ];
+            if ($application) {
+                $application->update($attributes);
+
+                return $application->fresh();
+            }
+
+            return SellerApplication::create([
+                'user_id' => $user->id,
+                ...$attributes,
+                'documents' => [],
+            ]);
+        });
+
+        if ($completedStep === 1 && $request->hasFile('governmentId')) {
+            $documents = $application->documents ?? [];
+            $previousGovernmentId = $documents['governmentId'] ?? null;
+            $path = $request->file('governmentId')->store("seller-applications/{$application->id}");
+            if (! $path) {
+                abort(500, 'The government ID could not be saved.');
+            }
+
+            $documents['governmentId'] = $path;
+            $details = $application->application_data ?? [];
+            $details['documentStatuses']['governmentId'] = 'pending_verification';
+            $details['documentNames']['governmentId'] = $request->file('governmentId')->getClientOriginalName();
+            $application->update([
+                'documents' => $documents,
+                'application_data' => $details,
+            ]);
+            if ($previousGovernmentId) {
+                Storage::disk('local')->delete($previousGovernmentId);
+            }
+        }
+
+        return response()->json([
+            'message' => 'Your seller registration progress has been saved.',
+            'data' => $this->applicationData($application->fresh()),
+        ], $existing ? 200 : 201);
     }
 
     public function activateTestSeller(Request $request): JsonResponse
@@ -71,6 +273,7 @@ class SellerController extends Controller
             'pickupAddress' => 'Test pickup address',
             'pickupBarangay' => 'Poblacion',
             'pickupCity' => 'Sta. Maria',
+            'pickupProvince' => 'Bulacan',
             'payoutAccountName' => $user->name,
             'payoutBank' => 'Test only',
             'payoutAccountNumber' => 'TEST-ONLY',
@@ -106,46 +309,571 @@ class SellerController extends Controller
         ]);
     }
 
+    public function saveBusinessProfileDraft(Request $request): JsonResponse
+    {
+        $existing = $request->user()->sellerApplication()->first();
+        abort_if(
+            $existing && ! in_array($existing->status, ['draft', 'rejected'], true),
+            409,
+            'An application is already being reviewed or approved.'
+        );
+
+        $existingDetails = $existing?->application_data ?? [];
+        $existingDocumentStatuses = $existingDetails['documentStatuses'] ?? [];
+        $existingLogoPath = $existingDetails['shopLogoPath'] ?? null;
+        $existingSamplePaths = $existingDetails['sampleProductPhotoPaths'] ?? [];
+        $existingDocuments = $existing?->documents ?? [];
+        $shopName = preg_replace('/\s+/u', ' ', trim((string) $request->input('shopName', ''))) ?? '';
+        $description = trim((string) $request->input('description', ''));
+        $normalizedInput = [
+            'shopName' => $shopName,
+            'description' => $description,
+        ];
+        foreach (['pickupAddress', 'pickupStreet', 'pickupBarangay', 'pickupCity', 'pickupProvince', 'storefrontAddress'] as $addressField) {
+            if ($request->exists($addressField)) {
+                $normalizedInput[$addressField] = preg_replace(
+                    '/\s+/u',
+                    ' ',
+                    trim((string) $request->input($addressField))
+                ) ?? '';
+            }
+        }
+        if (array_key_exists('pickupStreet', $normalizedInput)
+            && array_key_exists('pickupBarangay', $normalizedInput)
+            && array_key_exists('pickupCity', $normalizedInput)
+            && array_key_exists('pickupProvince', $normalizedInput)) {
+            $normalizedInput['pickupAddress'] = implode(', ', [
+                $normalizedInput['pickupStreet'],
+                'Barangay '.$normalizedInput['pickupBarangay'],
+                $normalizedInput['pickupCity'],
+                $normalizedInput['pickupProvince'],
+            ]);
+        }
+        $request->merge($normalizedInput);
+
+        $hasVerificationData = $request->exists('pickupAddress')
+            || $request->exists('removeDocuments')
+            || collect(self::DOCUMENT_FIELDS)->contains(fn (string $field) => $request->hasFile($field));
+        $businessType = $request->input('businessType');
+        $verificationRequiredDocuments = $businessType === 'self_owned_business'
+            ? ['proofBusinessAddress', 'customerTransactionScreenshots']
+            : ['proofBusinessAddress'];
+        $removedDocumentNames = $request->input('removeDocuments', []);
+        $removedDocumentNames = is_array($removedDocumentNames) ? $removedDocumentNames : [];
+        $sameAsPickupAddress = filter_var(
+            $request->input('sameAsPickupAddress', true),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        $storefrontAddressRequired = $hasVerificationData
+            && $businessType === 'physical_store_owner'
+            && ! $sameAsPickupAddress;
+        $businessDetailsRequirement = 'nullable';
+        $shopLinkRequirement = $hasVerificationData && $businessType === 'self_owned_business'
+            ? 'required'
+            : 'nullable';
+        $shopLinkRules = $businessType === 'self_owned_business'
+            ? [$shopLinkRequirement, 'url', 'max:255']
+            : ['nullable', 'string', 'max:255'];
+
+        $validated = $request->validate([
+            'businessType' => ['required', Rule::in(['physical_store_owner', 'self_owned_business'])],
+            'shopName' => [
+                'required',
+                'string',
+                'min:3',
+                'max:50',
+                'regex:/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}\s&.\x27’(),-]*$/u',
+            ],
+            'description' => ['required', 'string', 'min:20', 'max:500'],
+            'productCategories' => ['required', 'array', 'min:1', 'max:6'],
+            'productCategories.*' => ['required', 'string', 'distinct', Rule::in(self::CATEGORIES)],
+            'shopLogo' => [
+                $existingLogoPath ? 'nullable' : 'required',
+                'image',
+                'mimes:jpg,jpeg,png',
+                'max:5120',
+                'dimensions:min_width=300,min_height=300',
+            ],
+            'sampleProductPhotos' => ['nullable', 'array', 'max:5'],
+            'sampleProductPhotos.*' => ['required', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
+            'removeSamplePhotoIndexes' => ['sometimes', 'array', 'max:5'],
+            'removeSamplePhotoIndexes.*' => ['required', 'integer', 'min:0', 'max:4', 'distinct'],
+            'pickupAddress' => [
+                $hasVerificationData ? 'required' : 'sometimes',
+                'string',
+                'min:10',
+                'max:255',
+            ],
+            'pickupStreet' => [$hasVerificationData ? 'required' : 'sometimes', 'string', 'max:180'],
+            'pickupBarangay' => [
+                $hasVerificationData ? 'required' : 'sometimes',
+                'string',
+                Rule::in(self::SANTA_MARIA_BARANGAYS),
+            ],
+            'pickupCity' => [$hasVerificationData ? 'required' : 'sometimes', 'string', Rule::in(['Sta. Maria', 'Santa Maria'])],
+            'pickupProvince' => [$hasVerificationData ? 'required' : 'sometimes', 'string', Rule::in(['Bulacan'])],
+            'sameAsPickupAddress' => [
+                $hasVerificationData ? 'required' : 'sometimes',
+                'boolean',
+            ],
+            'storefrontAddress' => [
+                $storefrontAddressRequired ? 'required' : 'nullable',
+                'string',
+                'min:10',
+                'max:255',
+            ],
+            'businessName' => [$businessDetailsRequirement, 'string', 'max:180'],
+            'registrationType' => [$businessDetailsRequirement, Rule::in(['dti', 'sec'])],
+            'registrationNumber' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'businessAddress' => [$businessDetailsRequirement, 'string', 'max:255'],
+            'businessBarangay' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'businessCity' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'shopeeAccount' => $shopLinkRules,
+            'removeDocuments' => ['sometimes', 'array', 'max:12'],
+            'removeDocuments.*' => ['required', 'string', 'distinct', Rule::in(self::DOCUMENT_FIELDS)],
+            ...collect(self::DOCUMENT_FIELDS)->mapWithKeys(function (string $field) use (
+                $existingDocuments,
+                $existingDocumentStatuses,
+                $hasVerificationData,
+                $verificationRequiredDocuments,
+                $removedDocumentNames
+            ) {
+                $required = $hasVerificationData
+                    && in_array($field, $verificationRequiredDocuments, true)
+                    && (empty($existingDocuments[$field])
+                        || in_array($field, $removedDocumentNames, true)
+                        || in_array($existingDocumentStatuses[$field] ?? '', ['rejected', 'resubmission_required'], true));
+
+                return [
+                    $field => [$required ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
+                ];
+            })->all(),
+        ], [
+            'shopName.required' => 'Shop name is required.',
+            'shopName.min' => 'Shop name must contain at least 3 characters.',
+            'shopName.max' => 'Shop name cannot exceed 50 characters.',
+            'description.required' => 'Shop description is required.',
+            'description.min' => 'Description must contain at least 20 characters.',
+            'description.max' => 'Description cannot exceed 500 characters.',
+            'productCategories.required' => 'Please select at least one product category.',
+            'productCategories.min' => 'Please select at least one product category.',
+            'productCategories.*.distinct' => 'This category has already been selected.',
+            'productCategories.*.in' => 'Invalid product category.',
+            'shopLogo.required' => 'Please upload your shop logo.',
+            'shopLogo.mimes' => 'Unsupported image format.',
+            'shopLogo.max' => 'Logo must not exceed 5 MB.',
+            'shopLogo.dimensions' => 'Logo must be at least 300 × 300 pixels.',
+            'sampleProductPhotos.max' => 'You can upload a maximum of 5 product photos.',
+            'sampleProductPhotos.*.mimes' => 'Unsupported image format.',
+            'sampleProductPhotos.*.max' => 'Image must not exceed 5 MB.',
+            'pickupAddress.required' => 'Pickup / dispatch address is required.',
+            'pickupAddress.min' => 'Address must contain at least 10 characters.',
+            'storefrontAddress.required' => 'Storefront address is required.',
+            'storefrontAddress.min' => 'Address must contain at least 10 characters.',
+            '*.mimes' => 'Unsupported file format.',
+            '*.max' => 'File size must not exceed 5 MB.',
+        ]);
+
+        if ($hasVerificationData && $businessType === 'physical_store_owner') {
+            $hasNewBusinessDocument = collect(['businessRegistration', 'mayorPermit'])
+                ->contains(fn (string $field) => $request->hasFile($field));
+            $hasSavedBusinessDocument = collect(['businessRegistration', 'mayorPermit'])
+                ->contains(fn (string $field) => ! empty($existingDocuments[$field])
+                    && ! in_array($field, $removedDocumentNames, true)
+                    && ! in_array(
+                        $existingDocumentStatuses[$field] ?? '',
+                        ['rejected', 'resubmission_required'],
+                        true
+                    ));
+
+            if (! $hasNewBusinessDocument && ! $hasSavedBusinessDocument) {
+                throw ValidationException::withMessages([
+                    'businessRegistration' => 'Please upload a business registration or permit document.',
+                ]);
+            }
+        }
+
+        if (preg_match('/<[^>]*>/', $description) === 1
+            || preg_match('/[\p{L}\p{N}]/u', $description) !== 1) {
+            throw ValidationException::withMessages([
+                'description' => 'Enter a meaningful description using plain text.',
+            ]);
+        }
+
+        $this->validateShopNameIsAllowed($shopName);
+        $this->validateShopNameIsAvailable($shopName, $existing);
+
+        if (array_key_exists('pickupAddress', $validated)) {
+            $this->validateCompleteLocationAddress($validated['pickupAddress'], 'pickupAddress');
+            $sameAsPickupAddress = (bool) ($validated['sameAsPickupAddress'] ?? true);
+            if ($validated['businessType'] === 'physical_store_owner') {
+                $storefrontAddress = $sameAsPickupAddress
+                    ? $validated['pickupAddress']
+                    : $validated['storefrontAddress'];
+                if (! $sameAsPickupAddress) {
+                    $this->validateCompleteLocationAddress($storefrontAddress, 'storefrontAddress');
+                }
+                $validated['storefrontAddress'] = $storefrontAddress;
+            }
+        }
+
+        $removedPhotoIndexes = array_map('intval', $validated['removeSamplePhotoIndexes'] ?? []);
+        foreach ($removedPhotoIndexes as $index) {
+            if (! array_key_exists($index, $existingSamplePaths)) {
+                throw ValidationException::withMessages([
+                    'removeSamplePhotoIndexes' => 'A selected sample photo could not be removed.',
+                ]);
+            }
+        }
+
+        $remainingSamplePaths = array_values(array_filter(
+            $existingSamplePaths,
+            fn ($path, $index) => ! in_array($index, $removedPhotoIndexes, true),
+            ARRAY_FILTER_USE_BOTH
+        ));
+        $newSamplePhotos = $request->file('sampleProductPhotos', []);
+        if (count($remainingSamplePaths) + count($newSamplePhotos) < 1) {
+            throw ValidationException::withMessages([
+                'sampleProductPhotos' => 'Please upload at least one sample product photo.',
+            ]);
+        }
+        if (count($remainingSamplePaths) + count($newSamplePhotos) > 5) {
+            throw ValidationException::withMessages([
+                'sampleProductPhotos' => 'You can upload a maximum of 5 product photos.',
+            ]);
+        }
+        $this->validateUniqueSamplePhotos($newSamplePhotos, $remainingSamplePaths);
+
+        $categories = array_values($validated['productCategories']);
+        $details = array_replace($existingDetails, [
+            'businessType' => $validated['businessType'],
+            'shopName' => $shopName,
+            'description' => $description,
+            'productCategories' => $categories,
+            'category' => $categories[0],
+            'registrationStatus' => 'in_progress',
+            'registrationStep' => $hasVerificationData ? 4 : 3,
+        ]);
+        foreach ([
+            'pickupAddress',
+            'pickupStreet',
+            'pickupBarangay',
+            'pickupCity',
+            'pickupProvince',
+            'sameAsPickupAddress',
+            'storefrontAddress',
+            'businessName',
+            'registrationType',
+            'registrationNumber',
+            'businessAddress',
+            'businessBarangay',
+            'businessCity',
+            'shopeeAccount',
+        ] as $verificationField) {
+            if (array_key_exists($verificationField, $validated)) {
+                $details[$verificationField] = $validated[$verificationField];
+            }
+        }
+        $wasCreated = ! $existing;
+        $application = DB::transaction(function () use ($request, $existing, $shopName, $categories, $details) {
+            $attributes = [
+                'shop_name' => $shopName,
+                'category' => $categories[0],
+                'status' => 'draft',
+                'application_data' => $details,
+            ];
+            if ($existing) {
+                $existing->update($attributes);
+
+                return $existing->fresh();
+            }
+
+            return SellerApplication::create([
+                'user_id' => $request->user()->id,
+                ...$attributes,
+                'documents' => [],
+            ]);
+        });
+
+        if ($request->hasFile('shopLogo')) {
+            $logoPath = $request->file('shopLogo')
+                ->store("seller-applications/{$application->id}/storefront", 'public');
+            if (! $logoPath) {
+                abort(500, 'The shop logo could not be saved.');
+            }
+            if ($existingLogoPath) {
+                Storage::disk('public')->delete($existingLogoPath);
+            }
+            $details['logoUrl'] = Storage::disk('public')->url($logoPath);
+            $details['shopLogoPath'] = $logoPath;
+        }
+
+        $samplePaths = $remainingSamplePaths;
+        foreach ($newSamplePhotos as $photo) {
+            $photoPath = $photo->store("seller-applications/{$application->id}/samples", 'public');
+            if (! $photoPath) {
+                abort(500, 'A sample product photo could not be saved.');
+            }
+            $samplePaths[] = $photoPath;
+        }
+        foreach ($existingSamplePaths as $path) {
+            if (! in_array($path, $samplePaths, true)) {
+                Storage::disk('public')->delete($path);
+            }
+        }
+
+        $details['sampleProductPhotoPaths'] = $samplePaths;
+        $details['sampleProductPhotoUrls'] = array_map(
+            fn (string $path) => Storage::disk('public')->url($path),
+            $samplePaths
+        );
+
+        $storedDocuments = $application->documents ?? [];
+        $documentStatuses = $details['documentStatuses'] ?? [];
+        $documentNames = $details['documentNames'] ?? [];
+        foreach ($validated['removeDocuments'] ?? [] as $name) {
+            if (isset($storedDocuments[$name])) {
+                Storage::disk('local')->delete($storedDocuments[$name]);
+                unset($storedDocuments[$name]);
+            }
+            unset($documentNames[$name]);
+            $documentStatuses[$name] = 'not_uploaded';
+        }
+        foreach (self::DOCUMENT_FIELDS as $field) {
+            if (! $request->hasFile($field)) {
+                continue;
+            }
+
+            $path = $request->file($field)->store("seller-applications/{$application->id}");
+            if (! $path) {
+                abort(500, "The {$field} document could not be saved.");
+            }
+            if (isset($storedDocuments[$field])) {
+                Storage::disk('local')->delete($storedDocuments[$field]);
+            }
+            $storedDocuments[$field] = $path;
+            $documentStatuses[$field] = 'pending_verification';
+            $documentNames[$field] = $request->file($field)->getClientOriginalName();
+        }
+        $details['documentStatuses'] = $documentStatuses;
+        $details['documentNames'] = $documentNames;
+        $application->update([
+            'application_data' => $details,
+            'documents' => $storedDocuments,
+        ]);
+
+        return response()->json([
+            'message' => 'Shop profile saved. Continue with the remaining seller verification steps.',
+            'data' => $this->applicationData($application->fresh()),
+        ], $wasCreated ? 201 : 200);
+    }
+
     public function submitApplication(Request $request): JsonResponse
     {
         $existing = $request->user()->sellerApplication()->first();
-        abort_if($existing && $existing->status !== 'rejected', 409, 'An application is already being reviewed or approved.');
+        abort_if(
+            $existing && ! in_array($existing->status, ['draft', 'rejected'], true),
+            409,
+            'An application is already being reviewed or approved.'
+        );
+        $isSelfOwnedBusiness = $request->input('businessType') === 'self_owned_business';
+        $businessDetailsRequirement = 'nullable';
+        $requiredDocuments = $isSelfOwnedBusiness
+            ? ['governmentId', 'proofBusinessAddress', 'customerTransactionScreenshots']
+            : ['governmentId', 'proofBusinessAddress'];
 
+        $existingDetails = $existing?->application_data ?? [];
+        $existingDocumentStatuses = $existingDetails['documentStatuses'] ?? [];
+        $shopName = preg_replace('/\s+/u', ' ', trim((string) $request->input('shopName', ''))) ?? '';
+        $description = trim((string) $request->input('description', ''));
+        $sameAsPickupAddress = filter_var(
+            $request->input('sameAsPickupAddress', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        $pickupAddress = preg_replace(
+            '/\s+/u',
+            ' ',
+            trim((string) $request->input('pickupAddress', ''))
+        ) ?? '';
+        $pickupStreet = preg_replace('/\s+/u', ' ', trim((string) $request->input('pickupStreet', ''))) ?? '';
+        $pickupBarangay = preg_replace('/\s+/u', ' ', trim((string) $request->input('pickupBarangay', ''))) ?? '';
+        $pickupCity = preg_replace('/\s+/u', ' ', trim((string) $request->input('pickupCity', ''))) ?? '';
+        $pickupProvince = preg_replace('/\s+/u', ' ', trim((string) $request->input('pickupProvince', ''))) ?? '';
+        if ($pickupStreet !== '' && $pickupBarangay !== '' && $pickupCity !== '' && $pickupProvince !== '') {
+            $pickupAddress = implode(', ', [
+                $pickupStreet,
+                'Barangay '.$pickupBarangay,
+                $pickupCity,
+                $pickupProvince,
+            ]);
+        }
+        $storefrontAddress = preg_replace(
+            '/\s+/u',
+            ' ',
+            trim((string) $request->input('storefrontAddress', ''))
+        ) ?? '';
+        $request->merge([
+            'shopName' => $shopName,
+            'description' => $description,
+            'pickupAddress' => $pickupAddress,
+            'pickupStreet' => $pickupStreet,
+            'pickupBarangay' => $pickupBarangay,
+            'pickupCity' => $pickupCity,
+            'pickupProvince' => $pickupProvince,
+            'storefrontAddress' => $storefrontAddress,
+        ]);
         $validated = $request->validate([
-            'shopName' => ['required', 'string', 'max:120'],
+            'firstName' => ['nullable', 'string', 'max:80'],
+            'middleName' => ['nullable', 'string', 'max:80'],
+            'lastName' => ['nullable', 'string', 'max:80'],
+            'dateOfBirth' => ['required', 'date', 'before_or_equal:'.now()->subYears(18)->toDateString()],
+            'gender' => ['nullable', Rule::in(['male', 'female', 'prefer_not_to_say'])],
+            'emailAddress' => ['nullable', 'email', 'max:255'],
+            'contactNumber' => ['required', 'string', 'regex:/^[0-9]{11}$/'],
+            'governmentIdType' => ['required', 'string', Rule::in(self::GOVERNMENT_ID_TYPES)],
+            'businessType' => ['required', Rule::in(['physical_store_owner', 'self_owned_business'])],
+            'productCategories' => ['required', 'array', 'min:1', 'max:6'],
+            'productCategories.*' => ['required', 'string', 'distinct', Rule::in(self::CATEGORIES)],
+            'shopName' => [
+                'required',
+                'string',
+                'min:3',
+                'max:50',
+                'regex:/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}\s&.\x27’(),-]*$/u',
+            ],
             'category' => ['required', Rule::in(self::CATEGORIES)],
-            'businessName' => ['required', 'string', 'max:180'],
-            'registrationType' => ['required', Rule::in(['dti', 'sec'])],
-            'registrationNumber' => ['required', 'string', 'max:120'],
-            'businessAddress' => ['required', 'string', 'max:255'],
-            'businessBarangay' => ['required', 'string', 'max:120'],
-            'businessCity' => ['required', 'string', 'max:120'],
-            'shopPhone' => ['required', 'string', 'max:30'],
+            'description' => ['required', 'string', 'min:20', 'max:500'],
+            'shopLogo' => [
+                empty($existingDetails['shopLogoPath']) ? 'required' : 'nullable',
+                'image',
+                'mimes:jpg,jpeg,png',
+                'max:5120',
+                'dimensions:min_width=300,min_height=300',
+            ],
+            'sampleProductPhotos' => ['nullable', 'array', 'max:5'],
+            'sampleProductPhotos.*' => ['required', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
+            'businessName' => [$businessDetailsRequirement, 'string', 'max:180'],
+            'registrationType' => [$businessDetailsRequirement, Rule::in(['dti', 'sec'])],
+            'registrationNumber' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'businessAddress' => [$businessDetailsRequirement, 'string', 'max:255'],
+            'businessBarangay' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'businessCity' => [$businessDetailsRequirement, 'string', 'max:120'],
+            'shopPhone' => ['required', 'string', 'regex:/^[0-9]{11}$/'],
             'shopEmail' => ['required', 'email', 'max:255'],
-            'shopeeAccount' => ['required', 'string', 'max:180'],
-            'pickupAddress' => ['required', 'string', 'max:255'],
-            'pickupBarangay' => ['required', 'string', 'max:120'],
-            'pickupCity' => ['required', 'string', 'max:120'],
+            'shopeeAccount' => $isSelfOwnedBusiness
+                ? ['required', 'url', 'max:255']
+                : ['nullable', 'string', 'max:255'],
+            'pickupAddress' => ['required', 'string', 'min:10', 'max:255'],
+            'pickupStreet' => ['required', 'string', 'max:180'],
+            'pickupBarangay' => [
+                'required',
+                'string',
+                Rule::in(self::SANTA_MARIA_BARANGAYS),
+            ],
+            'pickupCity' => ['required', 'string', Rule::in(['Sta. Maria', 'Santa Maria'])],
+            'pickupProvince' => ['required', 'string', Rule::in(['Bulacan'])],
+            'sameAsPickupAddress' => ['required', 'boolean'],
+            'storefrontAddress' => [
+                ! $isSelfOwnedBusiness && ! $sameAsPickupAddress ? 'required' : 'nullable',
+                'string',
+                'min:10',
+                'max:255',
+            ],
+            'payoutMethod' => ['required', Rule::in(['gcash'])],
             'payoutAccountName' => ['required', 'string', 'max:180'],
-            'payoutBank' => ['required', 'string', 'max:120'],
+            'payoutBank' => ['required', Rule::in(['GCash'])],
             'payoutAccountNumber' => ['required', 'string', 'max:120'],
-            ...collect(self::DOCUMENT_FIELDS)->mapWithKeys(function (string $field) use ($existing) {
-                $requiredDocuments = ['governmentId', 'proofBusinessAddress', 'businessRegistration', 'mayorPermit'];
+            'fulfillmentOptions' => ['required', 'array', 'min:1', 'max:1'],
+            'fulfillmentOptions.*' => ['required', 'string', 'distinct', Rule::in(['delivery'])],
+            'termsAccepted' => ['required', 'accepted'],
+            ...collect(self::DOCUMENT_FIELDS)->mapWithKeys(function (string $field) use (
+                $existing,
+                $existingDocumentStatuses,
+                $requiredDocuments
+            ) {
                 $required = in_array($field, $requiredDocuments, true)
-                    && empty($existing?->documents[$field]);
+                    && (empty($existing?->documents[$field])
+                        || in_array($existingDocumentStatuses[$field] ?? '', ['rejected', 'resubmission_required'], true));
 
                 return [
-                    $field => [$required ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+                    $field => [$required ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
                 ];
             })->all(),
         ]);
 
+        if (! $isSelfOwnedBusiness) {
+            $hasNewBusinessDocument = collect(['businessRegistration', 'mayorPermit'])
+                ->contains(fn (string $field) => $request->hasFile($field));
+            $existingDocuments = $existing?->documents ?? [];
+            $hasSavedBusinessDocument = collect(['businessRegistration', 'mayorPermit'])
+                ->contains(fn (string $field) => ! empty($existingDocuments[$field])
+                    && ! in_array(
+                        $existingDocumentStatuses[$field] ?? '',
+                        ['rejected', 'resubmission_required'],
+                        true
+                    ));
+
+            if (! $hasNewBusinessDocument && ! $hasSavedBusinessDocument) {
+                throw ValidationException::withMessages([
+                    'businessRegistration' => 'Please upload a business registration or permit document.',
+                ]);
+            }
+        }
+
+        $this->validateCompleteLocationAddress($validated['pickupAddress'], 'pickupAddress');
+        if (! $isSelfOwnedBusiness) {
+            $validated['storefrontAddress'] = $sameAsPickupAddress
+                ? $validated['pickupAddress']
+                : $validated['storefrontAddress'];
+            if (! $sameAsPickupAddress) {
+                $this->validateCompleteLocationAddress($validated['storefrontAddress'], 'storefrontAddress');
+            }
+        }
+        $validated['sameAsPickupAddress'] = $sameAsPickupAddress;
+
+        if (preg_match('/<[^>]*>/', $description) === 1
+            || preg_match('/[\p{L}\p{N}]/u', $description) !== 1) {
+            throw ValidationException::withMessages([
+                'description' => 'Enter a meaningful description using plain text.',
+            ]);
+        }
+        $this->validateShopNameIsAllowed($shopName);
+        $this->validateShopNameIsAvailable($shopName, $existing);
+        if (! in_array($validated['category'], $validated['productCategories'], true)) {
+            throw ValidationException::withMessages([
+                'category' => 'Invalid product category.',
+            ]);
+        }
+
+        $existingSamplePaths = $existingDetails['sampleProductPhotoPaths'] ?? [];
+        $newSamplePhotos = $request->file('sampleProductPhotos', []);
+        $samplePhotoCount = $newSamplePhotos
+            ? count($newSamplePhotos)
+            : count($existingSamplePaths);
+        if ($samplePhotoCount < 1) {
+            throw ValidationException::withMessages([
+                'sampleProductPhotos' => 'Please upload at least one sample product photo.',
+            ]);
+        }
+        if ($samplePhotoCount > 5) {
+            throw ValidationException::withMessages([
+                'sampleProductPhotos' => 'You can upload a maximum of 5 product photos.',
+            ]);
+        }
+        if ($newSamplePhotos) {
+            $this->validateUniqueSamplePhotos($newSamplePhotos);
+        }
+
         $application = DB::transaction(function () use ($request, $existing, $validated) {
             $details = collect($validated)
-                ->except(self::DOCUMENT_FIELDS)
+                ->except([...self::DOCUMENT_FIELDS, 'shopLogo', 'sampleProductPhotos'])
                 ->all();
+            $details['termsAcceptedAt'] = now()->toISOString();
+            $details['registrationStatus'] = 'submitted';
+            $details['registrationStep'] = 5;
 
             if ($existing) {
+                $details = array_replace($existing->application_data ?? [], $details);
                 $existing->update([
                     'shop_name' => $validated['shopName'],
                     'category' => $validated['category'],
@@ -169,6 +897,8 @@ class SellerController extends Controller
         });
 
         $documents = $application->documents ?? [];
+        $documentStatuses = $application->application_data['documentStatuses'] ?? [];
+        $documentNames = $application->application_data['documentNames'] ?? [];
         foreach (self::DOCUMENT_FIELDS as $field) {
             if (! $request->hasFile($field)) {
                 continue;
@@ -178,10 +908,52 @@ class SellerController extends Controller
             if (! $path) {
                 abort(500, "The {$field} document could not be saved.");
             }
+            if (isset($documents[$field])) {
+                Storage::disk('local')->delete($documents[$field]);
+            }
             $documents[$field] = $path;
+            $documentStatuses[$field] = 'pending_verification';
+            $documentNames[$field] = $request->file($field)->getClientOriginalName();
         }
 
-        $application->update(['documents' => $documents]);
+        $applicationData = $application->application_data ?? [];
+        $applicationData['documentStatuses'] = $documentStatuses;
+        $applicationData['documentNames'] = $documentNames;
+        if ($request->hasFile('shopLogo')) {
+            $previousLogoPath = $applicationData['shopLogoPath'] ?? null;
+            $logoPath = $request->file('shopLogo')
+                ->store("seller-applications/{$application->id}/storefront", 'public');
+            if (! $logoPath) {
+                abort(500, 'The shop logo could not be saved.');
+            }
+            $applicationData['logoUrl'] = Storage::disk('public')->url($logoPath);
+            $applicationData['shopLogoPath'] = $logoPath;
+            if ($previousLogoPath) {
+                Storage::disk('public')->delete($previousLogoPath);
+            }
+        }
+
+        if ($request->hasFile('sampleProductPhotos')) {
+            $previousSamplePaths = $applicationData['sampleProductPhotoPaths'] ?? [];
+            $samplePaths = [];
+            $sampleUrls = [];
+            foreach ($request->file('sampleProductPhotos') as $photo) {
+                $photoPath = $photo->store("seller-applications/{$application->id}/samples", 'public');
+                if (! $photoPath) {
+                    abort(500, 'A sample product photo could not be saved.');
+                }
+                $samplePaths[] = $photoPath;
+                $sampleUrls[] = Storage::disk('public')->url($photoPath);
+            }
+            $applicationData['sampleProductPhotoPaths'] = $samplePaths;
+            $applicationData['sampleProductPhotoUrls'] = $sampleUrls;
+            Storage::disk('public')->delete($previousSamplePaths);
+        }
+
+        $application->update([
+            'documents' => $documents,
+            'application_data' => $applicationData,
+        ]);
 
         return response()->json([
             'message' => 'Your seller application has been submitted for review.',
@@ -234,7 +1006,9 @@ class SellerController extends Controller
                 'products' => $products->count(),
                 'activeProducts' => $products->where('is_active', true)->count(),
                 'inventoryUnits' => $products->sum('stock'),
-                'lowStockProducts' => $products->where('stock', '<=', 5)->count(),
+                'lowStockProducts' => $products
+                    ->filter(fn (SellerProduct $product) => $product->stock <= $product->critical_stock_level)
+                    ->count(),
                 'revenue' => $revenue,
                 'orders' => $orders->count(),
                 'pendingOrders' => $orders->whereIn('status', ['Order placed', 'Preparing', 'Ready to ship'])->count(),
@@ -267,6 +1041,7 @@ class SellerController extends Controller
             'pickupAddress' => ['required', 'string', 'max:255'],
             'pickupBarangay' => ['required', 'string', 'max:120'],
             'pickupCity' => ['required', 'string', 'max:120'],
+            'pickupProvince' => ['required', 'string', 'max:120'],
             'description' => ['nullable', 'string', 'max:2000'],
             'logoUrl' => ['nullable', 'url', 'max:2048'],
             'bannerUrl' => ['nullable', 'url', 'max:2048'],
@@ -561,12 +1336,20 @@ class SellerController extends Controller
     {
         $application = $this->approvedApplication($request);
 
-        return response()->json(['data' => $application->discounts()->latest()->get()]);
+        return response()->json([
+            'data' => $application->discounts()->latest()->get(),
+            'promotionEligible' => app(SellerPromotionEligibility::class)->allows($application),
+        ]);
     }
 
     public function storeDiscount(Request $request): JsonResponse
     {
         $application = $this->approvedApplication($request);
+        abort_unless(
+            app(SellerPromotionEligibility::class)->allows($application),
+            403,
+            'Promotions are available only to sellers whose pickup address is in Sta. Maria, Bulacan.'
+        );
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'code' => ['required', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/', Rule::unique('seller_discounts', 'code')],
@@ -705,11 +1488,12 @@ class SellerController extends Controller
 
         $reviews = ProductReview::query()
             ->where('seller_product_id', $sellerProduct->id)
+            ->with('buyer:id,name')
             ->latest()
             ->get()
             ->map(fn (ProductReview $review) => [
                 'id' => $review->id,
-                'buyer' => 'Verified buyer',
+                'buyer' => $this->maskReviewBuyerName($review->buyer?->name),
                 'rating' => $review->rating,
                 'title' => $review->title,
                 'body' => $review->body,
@@ -718,6 +1502,24 @@ class SellerController extends Controller
             ]);
 
         return response()->json(['data' => $reviews]);
+    }
+
+    private function maskReviewBuyerName(?string $name): string
+    {
+        $words = preg_split('/\s+/u', trim($name ?? ''), -1, PREG_SPLIT_NO_EMPTY);
+
+        if (!$words) {
+            return 'Verified buyer';
+        }
+
+        return implode(' ', array_map(function (string $word): string {
+            $characters = preg_split('//u', $word, -1, PREG_SPLIT_NO_EMPTY);
+            if (!$characters) {
+                return '';
+            }
+
+            return $characters[0].str_repeat('*', max(0, count($characters) - 1));
+        }, $words));
     }
 
     public function adminApplications(Request $request): JsonResponse
@@ -748,8 +1550,14 @@ class SellerController extends Controller
             'reviewerNote' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        $details = $application->application_data ?? [];
+        if ($validated['status'] === 'rejected') {
+            $details['registrationStatus'] = 'in_progress';
+        }
+
         $application->update([
             'status' => $validated['status'],
+            'application_data' => $details,
             'reviewer_note' => $validated['reviewerNote'] ?? null,
             'reviewed_by' => $request->user()->id,
             'reviewed_at' => now(),
@@ -768,6 +1576,47 @@ class SellerController extends Controller
         abort_unless($path && Storage::disk('local')->exists($path), 404);
 
         return Storage::disk('local')->download($path);
+    }
+
+    public function reviewDocument(Request $request, SellerApplication $application, string $document): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless(in_array($document, self::DOCUMENT_FIELDS, true), 404);
+        $documentPath = $application->documents[$document] ?? null;
+        abort_unless(
+            $documentPath && Storage::disk('local')->exists($documentPath),
+            404,
+            'The requested document has not been uploaded.'
+        );
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['under_review', 'verified', 'rejected', 'resubmission_required'])],
+            'reviewerNote' => [
+                in_array($request->input('status'), ['rejected', 'resubmission_required'], true) ? 'required' : 'nullable',
+                'string',
+                'max:2000',
+            ],
+        ]);
+        $details = $application->application_data ?? [];
+        $details['documentStatuses'][$document] = $validated['status'];
+        $details['documentReviews'][$document] = [
+            'status' => $validated['status'],
+            'reviewerNote' => $validated['reviewerNote'] ?? null,
+            'reviewedBy' => $request->user()->id,
+            'reviewedAt' => now()->toISOString(),
+        ];
+        $updates = ['application_data' => $details];
+        if (in_array($validated['status'], ['rejected', 'resubmission_required'], true)) {
+            $updates['status'] = 'rejected';
+            $updates['reviewer_note'] = $validated['reviewerNote'];
+            $updates['reviewed_by'] = $request->user()->id;
+            $updates['reviewed_at'] = now();
+        }
+        $application->update($updates);
+
+        return response()->json([
+            'data' => $this->applicationData($application->fresh()),
+        ]);
     }
 
     private function approvedApplication(Request $request): SellerApplication
@@ -793,6 +1642,7 @@ class SellerController extends Controller
             'price' => ['required', 'numeric', 'gt:0', 'max:99999999'],
             'unit' => ['required', 'string', 'max:80'],
             'stock' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'criticalStockLevel' => ['sometimes', 'required', 'integer', 'min:1', 'max:1000000'],
             'imageUrl' => ['nullable', 'url', 'max:2048'],
             'sku' => [
                 'nullable',
@@ -899,8 +1749,9 @@ class SellerController extends Controller
         abort_if($submittedSkus->intersect($existingSkus)->isNotEmpty(), 422, 'A product or variation SKU is already in use by this shop.');
 
         return [
-            ...collect($validated)->except(['imageUrl', 'isActive', 'variationCombinations', 'details', 'subcategory', 'sku'])->all(),
+            ...collect($validated)->except(['imageUrl', 'isActive', 'variationCombinations', 'details', 'subcategory', 'sku', 'criticalStockLevel'])->all(),
             'image_url' => $request->input('imageUrl'),
+            'critical_stock_level' => $validated['criticalStockLevel'] ?? $product?->critical_stock_level ?? 5,
             'variations' => $variations,
             'variation_combinations' => $combinations,
             'subcategory' => $validated['subcategory'] ?? null,
@@ -916,17 +1767,102 @@ class SellerController extends Controller
         return json_encode(collect($options)->sortBy('name')->values()->all(), JSON_THROW_ON_ERROR);
     }
 
+    private function validateShopNameIsAllowed(string $shopName): void
+    {
+        if (preg_match('/\btuklas\s+(?:official|support|admin|marketplace)\b|\b(?:admin|administrator|customer\s+support)\b|\bverified\s+by\s+tuklas\b/iu', $shopName) === 1) {
+            throw ValidationException::withMessages([
+                'shopName' => 'Please enter an appropriate shop name.',
+            ]);
+        }
+    }
+
+    private function validateCompleteLocationAddress(string $address, string $field): void
+    {
+        $parts = array_values(array_filter(
+            preg_split('/[,;\n]+/', trim($address)) ?: [],
+            fn (string $part) => trim($part) !== ''
+        ));
+        $hasBarangayMarker = preg_match('/\b(?:brgy\.?|barangay|purok|sitio)\b/iu', $address) === 1;
+        if (preg_match('/[\p{L}\p{N}]/u', $address) !== 1
+            || count($parts) < 3
+            || (count($parts) < 4 && ! $hasBarangayMarker)) {
+            throw ValidationException::withMessages([
+                $field => 'Please provide your barangay, city/municipality, and province.',
+            ]);
+        }
+    }
+
+    private function validateShopNameIsAvailable(string $shopName, ?SellerApplication $existing): void
+    {
+        $query = SellerApplication::query()
+            ->whereRaw('LOWER(shop_name) = ?', [mb_strtolower($shopName)])
+            ->where('status', '!=', 'rejected');
+
+        if ($existing) {
+            $query->where('id', '!=', $existing->id);
+        }
+
+        if ($query->exists()) {
+            throw ValidationException::withMessages([
+                'shopName' => 'This shop name is already taken.',
+            ]);
+        }
+    }
+
+    private function validateUniqueSamplePhotos(array $newPhotos, array $existingPaths = []): void
+    {
+        $hashes = [];
+
+        foreach ($existingPaths as $path) {
+            if (! Storage::disk('public')->exists($path)) {
+                continue;
+            }
+            $hash = hash_file('sha256', Storage::disk('public')->path($path));
+            if ($hash !== false) {
+                $hashes[$hash] = true;
+            }
+        }
+
+        foreach ($newPhotos as $photo) {
+            $hash = hash_file('sha256', $photo->getRealPath());
+            if ($hash === false) {
+                throw ValidationException::withMessages([
+                    'sampleProductPhotos' => 'Unable to process uploaded image.',
+                ]);
+            }
+            if (isset($hashes[$hash])) {
+                throw ValidationException::withMessages([
+                    'sampleProductPhotos' => 'Duplicate sample photo uploads are not allowed.',
+                ]);
+            }
+            $hashes[$hash] = true;
+        }
+    }
+
     private function applicationData(SellerApplication $application): array
     {
+        $details = $application->application_data ?? [];
+        $storedDocuments = $application->documents ?? [];
+
         return [
             'id' => $application->id,
             'shopName' => $application->shop_name,
             'category' => $application->category,
             'status' => $application->status,
-            'details' => $application->application_data,
-            'documents' => collect($application->documents ?? [])
+            'details' => collect($application->application_data)
+                ->except(['shopLogoPath', 'sampleProductPhotoPaths'])
+                ->all(),
+            'documents' => collect($storedDocuments)
                 ->map(fn () => true)
                 ->all(),
+            'documentNames' => array_intersect_key($details['documentNames'] ?? [], $storedDocuments),
+            'documentStatuses' => collect(self::DOCUMENT_FIELDS)->mapWithKeys(
+                fn (string $field) => [
+                    $field => $details['documentStatuses'][$field]
+                        ?? (isset($storedDocuments[$field]) ? 'uploaded' : 'not_uploaded'),
+                ]
+            )->all(),
+            'documentReviews' => $details['documentReviews'] ?? [],
             'reviewerNote' => $application->reviewer_note,
             'reviewedAt' => $application->reviewed_at,
         ];
@@ -948,6 +1884,7 @@ class SellerController extends Controller
             'price' => $product->price,
             'unit' => $product->unit,
             'stock' => $product->stock,
+            'criticalStockLevel' => $product->critical_stock_level,
             'sku' => $product->sku,
             'details' => $details,
             'imageUrl' => $media
@@ -970,6 +1907,7 @@ class SellerController extends Controller
             'sold' => 0,
             'location' => 'Sta. Maria, Bulacan',
             'isActive' => $product->is_active,
+            'updatedAt' => $product->updated_at?->toISOString(),
             'adminSuspended' => $product->admin_suspended,
         ];
     }

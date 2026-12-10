@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <circle cx="42" cy="42" r="34" fill="#edf5e6"/>
+  <path d="M42 61V34m0 15C31 49 25 42 25 32c11 0 17 6 17 17Zm0-7c1-11 8-17 19-17 0 10-7 17-19 17Z" fill="#5f9149"/>
+  <path d="M25 63h34" stroke="#c6944c" stroke-linecap="round" stroke-width="3"/>
+  <text x="88" y="35" fill="#4a713d" font-family="Georgia,serif" font-size="16" font-weight="700">AGRICULTURAL</text>
+  <text x="89" y="56" fill="#4a713d" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.7">LOCAL PRODUCERS</text>
+</svg>

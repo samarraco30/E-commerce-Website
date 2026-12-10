@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\PlatformSetting;
+use App\Models\RefundTransaction;
 use App\Models\ReturnRequest;
 use App\Models\SellerApplication;
 use App\Models\SellerProduct;
@@ -244,9 +245,10 @@ class AdminController extends Controller
         $this->ensureAdmin($request);
         $query = ReturnRequest::query()->with([
             'buyer:id,name,email',
-            'order:id,order_number,status,subtotal,shipping_fee,discount_amount,items,seller_application_id',
+            'order:id,order_number,status,subtotal,shipping_fee,discount_amount,items,seller_application_id,payment_method,payment_status',
             'order.sellerApplication:id,shop_name',
             'reviewer:id,name',
+            'evidence',
         ]);
         if ($status = $request->query('status')) {
             $query->where('status', $status);
@@ -257,6 +259,15 @@ class AdminController extends Controller
             'reason' => $return->reason,
             'description' => $return->description,
             'status' => $return->status,
+            'refundType' => $return->refund_type,
+            'requestedAmount' => (float) ($return->requested_amount ?? 0),
+            'resolutionType' => $return->resolution_type,
+            'refundStatus' => $return->refund_status,
+            'sellerResponse' => $return->seller_response,
+            'evidence' => $return->evidence->map(fn ($file) => [
+                'id' => $file->id,
+                'mimeType' => $file->mime_type,
+            ]),
             'adminNote' => $return->admin_note,
             'createdAt' => $return->created_at,
             'reviewer' => $return->reviewer?->name,
@@ -264,6 +275,8 @@ class AdminController extends Controller
             'order' => [
                 'id' => $return->order->order_number,
                 'status' => $return->order->status,
+                'paymentMethod' => $return->order->payment_method,
+                'paymentStatus' => $return->order->payment_status,
                 'total' => $return->order->subtotal + $return->order->shipping_fee - $return->order->discount_amount,
                 'items' => $return->order->items,
                 'shopName' => $return->order->sellerApplication->shop_name,
@@ -278,21 +291,149 @@ class AdminController extends Controller
             'status' => ['required', Rule::in(['under_review', 'approved', 'rejected', 'resolved'])],
             'adminNote' => ['nullable', 'string', 'max:2000'],
         ]);
-        $allowedStatuses = match ($returnRequest->status) {
-            'pending' => ['under_review', 'approved', 'rejected'],
-            'under_review' => ['approved', 'rejected'],
-            'approved' => ['resolved'],
-            default => [],
-        };
-        abort_unless(in_array($validated['status'], $allowedStatuses, true), 409, 'This return request cannot move to that status.');
-        $returnRequest->update([
-            'status' => $validated['status'],
-            'admin_note' => $validated['adminNote'] ?? null,
-            'reviewed_by' => $request->user()->id,
-            'reviewed_at' => now(),
-        ]);
+        DB::transaction(function () use ($request, $returnRequest, $validated): void {
+            $lockedRequest = ReturnRequest::query()->lockForUpdate()->findOrFail($returnRequest->id);
+            $allowedStatuses = match ($lockedRequest->status) {
+                'pending' => ['under_review', 'approved', 'rejected'],
+                'under_review' => ['approved', 'rejected'],
+                default => [],
+            };
+            abort_unless(in_array($validated['status'], $allowedStatuses, true), 409, 'This return request cannot move to that status.');
+            $lockedRequest->update([
+                'status' => $validated['status'],
+                'admin_note' => $validated['adminNote'] ?? null,
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+                'refund_status' => $validated['status'] === 'rejected' ? 'rejected' : $lockedRequest->refund_status,
+            ]);
+
+            $refundTransaction = null;
+            if ($validated['status'] === 'approved') {
+                $order = $lockedRequest->order()->lockForUpdate()->firstOrFail();
+                abort_unless(in_array($order->payment_method, ['Cash on delivery', 'GCash'], true), 422, 'Refunds are supported only for COD and GCash orders.');
+                abort_unless($order->payment_status === 'paid', 409, 'A refund requires confirmed payment.');
+                $refundTransaction = RefundTransaction::query()->firstOrCreate(
+                    ['idempotency_key' => 'return-'.$lockedRequest->id],
+                    [
+                        'order_id' => $order->id,
+                        'return_request_id' => $lockedRequest->id,
+                        'payment_attempt_id' => $order->payment_attempt_id,
+                        'payment_method' => $order->payment_method,
+                        'amount' => $lockedRequest->requested_amount,
+                        'status' => 'approved',
+                        'destination' => $order->payment_method === 'Cash on delivery' ? $lockedRequest->refund_destination : null,
+                    ]
+                );
+                $lockedRequest->update([
+                    'refund_status' => $refundTransaction->status,
+                    'status' => 'approved',
+                ]);
+            } elseif ($validated['status'] === 'rejected') {
+                $lockedRequest->update(['refund_status' => 'rejected']);
+            }
+
+            DB::table('admin_refund_actions')->insert([
+                'refund_transaction_id' => $refundTransaction?->id
+                    ?? RefundTransaction::query()->where('return_request_id', $lockedRequest->id)->value('id'),
+                'admin_id' => $request->user()->id,
+                'action' => $validated['status'],
+                'note' => trim($validated['adminNote'] ?? 'No additional note provided.'),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
 
         return response()->json(['data' => ['id' => $returnRequest->id, 'status' => $returnRequest->status]]);
+    }
+
+    public function refundTransactions(Request $request): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        $query = RefundTransaction::query();
+        if ($status = $request->query('status')) {
+            $query->where('status', $status);
+        }
+
+        return response()->json(['data' => $query
+            ->with(['order.buyer:id,name,email', 'returnRequest', 'paymentAttempt:id,reference_number', 'actions.admin:id,name'])
+            ->latest()
+            ->paginate(25)
+            ->through(fn (RefundTransaction $refund): array => [
+                'id' => $refund->id,
+                'orderId' => $refund->order->order_number,
+                'buyer' => $refund->order->buyer?->name,
+                'paymentMethod' => $refund->payment_method,
+                'amount' => (float) $refund->amount,
+                'status' => $refund->status,
+                'destination' => $refund->destination,
+                'providerReference' => $refund->provider_reference,
+                'failureReason' => $refund->failure_reason,
+                'createdAt' => $refund->created_at,
+                'returnRequestId' => $refund->return_request_id,
+                'originalPaymentReference' => $refund->paymentAttempt?->reference_number,
+                'history' => $refund->actions->map(fn ($action) => [
+                    'action' => $action->action,
+                    'note' => $action->note,
+                    'referenceNumber' => $action->reference_number,
+                    'admin' => $action->admin?->name,
+                    'createdAt' => $action->created_at,
+                ]),
+            ])]);
+    }
+
+    public function updateRefundTransaction(Request $request, RefundTransaction $refund): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['processing', 'refunded', 'failed'])],
+            'referenceNumber' => ['nullable', 'string', 'max:120', Rule::unique('refund_transactions', 'provider_reference')->ignore($refund->id)],
+            'note' => ['required', 'string', 'min:5', 'max:2000'],
+            'verified' => ['sometimes', 'boolean'],
+        ]);
+        abort_if($refund->status === 'refunded', 409, 'This refund is already confirmed and cannot be changed.');
+        if ($refund->payment_method === 'GCash') {
+            abort_unless(
+                $validated['status'] !== 'processing' || filled($validated['referenceNumber'] ?? $refund->provider_reference),
+                422,
+                'Enter the HitPay refund reference after initiating the refund.'
+            );
+            abort_if(
+                $validated['status'] === 'refunded',
+                409,
+                'A GCash refund can only be marked refunded after confirmation from HitPay. The current HitPay integration does not expose a documented refund-confirmation endpoint.'
+            );
+            abort_unless($validated['status'] === 'failed' || $refund->status !== 'failed', 409, 'A failed refund cannot be restarted without provider confirmation.');
+        }
+        if ($validated['status'] === 'refunded') {
+            abort_unless($refund->payment_method === 'Cash on delivery', 422, 'Manual refund confirmation is only available for paid COD orders.');
+            abort_unless(($validated['verified'] ?? false) && filled($validated['referenceNumber'] ?? null), 422, 'Confirm the manual payment and enter its reference before marking this COD refund complete.');
+        }
+        abort_if($validated['status'] === 'processing' && $refund->status === 'failed', 409, 'A failed refund cannot be restarted without a new approved request.');
+
+        DB::transaction(function () use ($request, $refund, $validated): void {
+            $lockedRefund = RefundTransaction::query()->lockForUpdate()->findOrFail($refund->id);
+            $lockedRefund->update([
+                'status' => $validated['status'],
+                'provider_reference' => $validated['referenceNumber'] ?? $lockedRefund->provider_reference,
+                'failure_reason' => $validated['status'] === 'failed' ? trim($validated['note']) : null,
+                'processed_by' => $request->user()->id,
+                'confirmed_at' => $validated['status'] === 'refunded' ? now() : null,
+            ]);
+            if ($lockedRefund->return_request_id) {
+                $lockedRefund->returnRequest()->update(['refund_status' => $validated['status']]);
+            }
+            DB::table('admin_refund_actions')->insert([
+                'refund_transaction_id' => $lockedRefund->id,
+                'admin_id' => $request->user()->id,
+                'action' => $validated['status'],
+                'note' => trim($validated['note']),
+                'reference_number' => $validated['referenceNumber'] ?? null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
+
+        return response()->json(['data' => ['id' => $refund->id, 'status' => $validated['status']]]);
     }
 
     public function settings(Request $request): JsonResponse

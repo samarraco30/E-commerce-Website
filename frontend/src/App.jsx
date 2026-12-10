@@ -1,22 +1,27 @@
 
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import Login from './styles/auth/login/Login.jsx'
 import Register from './styles/auth/register/Register'
 import PasswordReset from './pages/auth/PasswordReset'
+import EmailVerification from './pages/auth/EmailVerification'
 import BuyerLayout from './layouts/BuyerLayout'
 import RequireAuth from './components/auth/RequireAuth'
 import { requireLogin } from './utils/auth'
 import BuyerDashboard from './pages/buyer/BuyerDashboard'
 import BuyerProductsPage from './pages/buyer/Products'
 import ProductDetails from './pages/buyer/ProductDetails'
+import SellerStorefrontPage from './pages/buyer/SellerStorefrontPage'
 import CartPage from './pages/buyer/CartPage'
-import CheckoutPage from './pages/buyer/CheckoutPage'
 import OrderReceipt from './pages/buyer/OrderReceipt'
 import OrderHistory from './pages/buyer/OrderHistory'
+import MessagesPage from './pages/buyer/MessagesPage'
 import OrderTracking from './pages/buyer/OrderTracking'
+import WishlistPage from './pages/buyer/WishlistPage'
+import PaymentReturn from './pages/buyer/PaymentReturn'
 import AddressBookPage from './pages/buyer/AddressBookPage'
+import AccountSettingsPage from './pages/buyer/AccountSettingsPage'
 import SellerApplication from './pages/seller/SellerApplication'
 import SellerDashboard from './pages/seller/SellerDashboard'
 import AdminDashboard from './pages/admin/AdminDashboard'
@@ -71,7 +76,7 @@ const image = (id, width = 900) =>
 
 const categories = [
   {
-    name: 'Fresh Produce',
+    name: 'Agricultural Products',
     detail: 'Fresh harvests and farm goods',
     icon: Sprout,
     count: 'Farm finds',
@@ -138,7 +143,7 @@ const products = [
     unit: 'per box',
     seller: 'Sample Kakanin House',
     rating: '4.8',
-    image: image('photo-1490645935967-10de6ba17061'),
+    image: '/images/sample-kakanin-house.jpg',
     tag: 'Local favorite'
   },
   {
@@ -149,7 +154,7 @@ const products = [
     unit: 'per piece',
     seller: 'Sample Craft Corner',
     rating: '5.0',
-    image: '/images/handwoven-basket.svg',
+    image: '/images/handwoven-basket.jpg',
     tag: 'Handmade'
   },
   {
@@ -179,7 +184,7 @@ const sellers = [
   {
     name: 'Sample Kakanin House',
     type: 'Local delicacies',
-    image: image('photo-1608198093002-ad4e005484a0', 500),
+    image: '/images/sample-kakanin-house.jpg',
     initials: 'KH'
   },
   {
@@ -200,7 +205,7 @@ const heroSlides = [
     title: 'Discover the best of Sta. Maria.',
     description:
       'Explore locally produced products, discover unique finds, and support the hardworking entrepreneurs of our community.',
-    image: image('photo-1500382017468-9049fed747ef', 1600),
+    image: '/images/landing-farm.jpg',
     alt: 'Agricultural fields and green countryside',
     label: 'Explore local products',
     link: '#products'
@@ -210,7 +215,7 @@ const heroSlides = [
     title: 'Every local product has a story.',
     description:
       'Meet the people behind the products and discover the creativity, passion, and hard work of local businesses.',
-    image: image('photo-1556761175-b413da4baf72', 1600),
+    image: '/images/landing-local-business.jpg',
     alt: 'Small business owners working together',
     label: 'Meet our local sellers',
     link: '#sellers'
@@ -220,12 +225,56 @@ const heroSlides = [
     title: 'Bring local goodness closer to home.',
     description:
       'From agricultural products to local delicacies, find something special from the community.',
-    image: image('photo-1540420773420-3366772f4999', 1600),
+    image: '/images/landing-fresh-produce.jpg',
     alt: 'Fresh vegetables and local produce',
     label: 'Discover the marketplace',
     link: '#categories'
   }
 ]
+
+const localBusinessLogos = [
+  { src: '/images/logos/jennies-pork-chicharon.svg', alt: "Jennie's Pork Chicharon logo" },
+  { src: '/images/logos/obets-special-pork-chicharon.svg', alt: "Obet's Special Pork Chicharon logo" },
+  { src: '/images/logos/santa-maria-dairy-catmon-mpc.svg', alt: 'Santa Maria Dairy – Catmon MPC logo' },
+  { src: '/images/logos/marzen-scented-candles.svg', alt: 'Marzen Scented Candles logo' },
+  { src: '/images/logos/local-bakeries-pastry-shops.svg', alt: 'Local bakeries and pastry shops logo' },
+  { src: '/images/logos/local-coffee-shops.svg', alt: 'Local coffee shops logo' },
+  { src: '/images/logos/local-catering-businesses.svg', alt: 'Local catering businesses logo' },
+  { src: '/images/logos/local-food-manufacturers.svg', alt: 'Local food manufacturers logo' },
+  { src: '/images/logos/local-garment-apparel.svg', alt: 'Local garment and apparel businesses logo' },
+  { src: '/images/logos/local-agricultural-producers.svg', alt: 'Local agricultural producers logo' },
+  { src: '/images/logos/local-handicraft-makers.svg', alt: 'Local handicraft makers logo' },
+  { src: '/images/logos/local-souvenir-shops.svg', alt: 'Local souvenir shops logo' },
+  { src: '/images/logos/local-meat-poultry-producers.svg', alt: 'Local meat and poultry producers logo' },
+  { src: '/images/logos/local-food-delicacy-sellers.svg', alt: 'Local food delicacy sellers logo' },
+  { src: '/images/logos/local-beauty-personal-care.svg', alt: 'Local beauty and personal care businesses logo' }
+]
+
+function LocalBusinessLogoMarquee() {
+  return (
+    <section className="local-logo-marquee" aria-label="Local business logos">
+      <div className="local-logo-marquee-track">
+        {[0, 1].map(copy => (
+          <div
+            className="local-logo-marquee-group"
+            key={copy}
+            aria-hidden={copy === 1}
+          >
+            {localBusinessLogos.map(logo => (
+              <img
+                className="local-logo-marquee-image"
+                key={logo.src}
+                src={logo.src}
+                alt={copy === 0 ? logo.alt : ''}
+                draggable="false"
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 // ============================================
 // HEADER AND SEARCH BAR
@@ -299,12 +348,7 @@ function Header({ onSearch }) {
         <div className="container nav-wrap">
 
           <Link to="/" className="brand" onClick={close}>
-            <span className="brand-mark">A4</span>
-
-            <span>
-              <b>ALT F4</b>
-              <small>LOCAL MARKETPLACE</small>
-            </span>
+            <img className="brand-logo" src="/images/tuklas_navy.png" alt="Tuklas" />
           </Link>
 
           <form className="navbar-search" onSubmit={submitSearch}>
@@ -791,6 +835,8 @@ function HomeProducts({
           Product names, seller names, and prices shown are demonstration
           content for the landing page.
         </p>
+
+        <LocalBusinessLogoMarquee />
       </div>
 
       <AnimatePresence>
@@ -938,7 +984,7 @@ function Sellers() {
 }
 
 // ============================================
-// WHY CHOOSE ALT F4
+// WHY CHOOSE TUKLAS
 // ============================================
 
 function WhyUs() {
@@ -971,7 +1017,7 @@ function WhyUs() {
 
         <div className="why-intro">
           <span className="eyebrow">
-            The ALT F4 difference
+            The Tuklas difference
           </span>
 
           <h2>
@@ -979,12 +1025,12 @@ function WhyUs() {
           </h2>
 
           <p>
-            ALT F4 brings local products and shoppers closer together
+            Tuklas brings local products and shoppers closer together
             through one convenient digital marketplace.
           </p>
 
           <a className="btn btn-primary" href="#about">
-            Learn about ALT F4 <ArrowRight size={16} />
+            Learn about Tuklas <ArrowRight size={16} />
           </a>
         </div>
 
@@ -1037,7 +1083,7 @@ function Promo() {
             </p>
 
             <Link to="/register" className="btn btn-accent">
-              Start selling with ALT F4 <ArrowRight size={16} />
+              Start selling with Tuklas <ArrowRight size={16} />
             </Link>
           </div>
 
@@ -1085,9 +1131,19 @@ function HowItWorks() {
 
         <SectionTitle
           eyebrow="Simple by design"
-          title="How ALT F4 works"
+          title="How Tuklas works"
           description="A simple way to discover local products and connect with the people who make or grow them."
         />
+
+        <div
+          className="steps-progress"
+          role="img"
+          aria-label="Three-step process: Explore local finds, choose your favorites, and support local businesses"
+        >
+          {steps.map(step => (
+            <span className="steps-progress-marker" key={step.n} aria-hidden="true" />
+          ))}
+        </div>
 
         <div className="steps-grid">
           {steps.map((s, i) => (
@@ -1115,7 +1171,7 @@ function HowItWorks() {
 }
 
 // ============================================
-// ABOUT ALT F4
+// ABOUT TUKLAS
 // ============================================
 
 function About() {
@@ -1130,7 +1186,7 @@ function About() {
           />
 
           <div className="about-stamp">
-            <b>ALT F4</b>
+            <b>Tuklas</b>
             <span>Discover local</span>
           </div>
         </div>
@@ -1143,7 +1199,7 @@ function About() {
           </h2>
 
           <p>
-            ALT F4 is an e-commerce platform designed to promote and
+            Tuklas is an e-commerce platform designed to promote and
             sell locally produced products from Sta. Maria, Bulacan.
             It aims to give buyers an easier way to discover local goods
             while helping community-based sellers showcase their
@@ -1151,7 +1207,7 @@ function About() {
           </p>
 
           <p>
-            More than a place to shop, ALT F4 is a digital space that
+            More than a place to shop, Tuklas is a digital space that
             celebrates local enterprise, creativity, and community.
           </p>
 
@@ -1190,12 +1246,7 @@ function Footer() {
 
           <div className="footer-brand">
             <Link to="/" className="brand brand-light">
-              <span className="brand-mark">A4</span>
-
-              <span>
-                <b>ALT F4</b>
-                <small>LOCAL MARKETPLACE</small>
-              </span>
+              <img className="brand-logo" src="/images/tuklas.png" alt="Tuklas" />
             </Link>
 
             <p>
@@ -1227,7 +1278,7 @@ function Footer() {
           </div>
 
           <div className="footer-col">
-            <b>About ALT F4</b>
+            <b>About Tuklas</b>
             <a href="#about">Our platform</a>
             <a href="#why">Why choose us</a>
             <a href="#how">How it works</a>
@@ -1252,7 +1303,7 @@ function Footer() {
 
         <div className="footer-bottom">
           <span>
-            © {currentYear} ALT F4. All rights reserved.
+            © {currentYear} Tuklas. All rights reserved.
           </span>
 
           <span>
@@ -1283,7 +1334,7 @@ function BuyerComingSoon() {
         </h2>
 
         <p style={{ color: '#77819A', lineHeight: 1.7 }}>
-          This section will be developed in the next stage of ALT F4.
+          This section will be developed in the next stage of Tuklas.
         </p>
 
         <Link
@@ -1303,16 +1354,16 @@ function TermsAndConditions() {
     <>
       <main className="terms-page">
         <div className="terms-container">
-          <Link to="/" className="terms-back-link">
+          <Link to="/register" className="terms-back-link">
             <ArrowRight size={16} aria-hidden="true" />
-            Back to ALT F4
+            Back to registration
           </Link>
 
           <header className="terms-header">
-            <span className="eyebrow">ALT F4 Marketplace</span>
+            <span className="eyebrow">Tuklas Marketplace</span>
             <h1>Terms &amp; Conditions</h1>
             <p>
-              These terms explain the basic rules for using ALT F4, a
+              These terms explain the basic rules for using Tuklas, a
               marketplace connecting buyers with local sellers in Sta. Maria,
               Bulacan.
             </p>
@@ -1320,13 +1371,13 @@ function TermsAndConditions() {
           </header>
 
           <div className="terms-notice">
-            This page is a general draft for the ALT F4 marketplace. Have it
+            This page is a general draft for the Tuklas marketplace. Have it
             reviewed by a qualified Philippine lawyer before launch.
           </div>
 
           <article className="terms-content">
             <section>
-              <h2>1. Using ALT F4</h2>
+              <h2>1. Using Tuklas</h2>
               <p>
                 By visiting or using this website, you agree to these terms.
                 If you do not agree, please do not use the marketplace. You
@@ -1342,7 +1393,7 @@ function TermsAndConditions() {
               <p>
                 Keep your registration details accurate and your sign-in
                 credentials secure. You are responsible for activity carried
-                out through your account. Contact ALT F4 promptly if you
+                out through your account. Contact Tuklas promptly if you
                 believe your account has been accessed without permission.
                 We may restrict or suspend an account when reasonably needed
                 to protect users, the marketplace, or comply with law.
@@ -1352,7 +1403,7 @@ function TermsAndConditions() {
             <section>
               <h2>3. Marketplace and seller listings</h2>
               <p>
-                ALT F4 provides a platform for buyers to discover products
+                Tuklas provides a platform for buyers to discover products
                 offered by local sellers. Sellers are responsible for the
                 accuracy and legality of their listings, product quality,
                 and fulfilling their obligations to buyers. Product images,
@@ -1370,7 +1421,7 @@ function TermsAndConditions() {
                 confirmation and product availability. Please review your
                 order details before submitting it. Questions about an order,
                 delivery, cancellation, or a return should be raised through
-                the contact or support options provided by ALT F4. Your
+                the contact or support options provided by Tuklas. Your
                 rights under applicable consumer protection laws are not
                 limited by these terms.
               </p>
@@ -1379,7 +1430,7 @@ function TermsAndConditions() {
             <section>
               <h2>5. Acceptable use</h2>
               <p>
-                Do not use ALT F4 to break the law, mislead or harm another
+                Do not use Tuklas to break the law, mislead or harm another
                 person, interfere with the website, access accounts or data
                 without permission, or post material that you do not have
                 the right to use. We may remove content or restrict access
@@ -1390,11 +1441,11 @@ function TermsAndConditions() {
             <section>
               <h2>6. Content and intellectual property</h2>
               <p>
-                ALT F4 and its original website content are owned by or
+                Tuklas and its original website content are owned by or
                 licensed to their respective rights holders. Sellers retain
                 responsibility for the content they submit and must have the
                 rights needed to publish it. By submitting listing content,
-                you allow ALT F4 to display it as needed to operate and
+                you allow Tuklas to display it as needed to operate and
                 promote the marketplace.
               </p>
             </section>
@@ -1404,7 +1455,7 @@ function TermsAndConditions() {
               <p>
                 We work to keep the marketplace available and accurate, but
                 cannot promise uninterrupted or error-free access. To the
-                extent permitted by law, ALT F4 is not responsible for
+                extent permitted by law, Tuklas is not responsible for
                 indirect losses arising from use of the website or
                 transactions between buyers and sellers. Nothing in these
                 terms excludes a right or responsibility that cannot legally
@@ -1415,13 +1466,13 @@ function TermsAndConditions() {
             <section>
               <h2>8. Privacy and cookies</h2>
               <p>
-                ALT F4 uses essential browser storage to support site
+                Tuklas uses essential browser storage to support site
                 functionality and remember your cookie preference. Optional
                 cookies or similar technologies, if used, should only be
                 enabled with your choice. You can update your preference
-                using “Cookie settings” in the site footer. Do not enter
-                information you do not want processed through the
-                marketplace.
+                using “Cookie settings” in the site footer. Read the{' '}
+                <Link to="/privacy">Data Privacy Policy</Link> for more
+                information about personal data.
               </p>
             </section>
 
@@ -1432,8 +1483,304 @@ function TermsAndConditions() {
                 updated version will appear on this page with a revised date.
                 Continued use after an update means you accept the revised
                 terms, to the extent allowed by law. For questions, contact
-                ALT F4 at{' '}
+                Tuklas at{' '}
                 <a href="mailto:hello@altf4.local">hello@altf4.local</a>.
+              </p>
+            </section>
+          </article>
+        </div>
+      </main>
+      <Footer />
+    </>
+  )
+}
+
+function SellerTermsAndConditions() {
+  return (
+    <>
+      <main className="terms-page">
+        <div className="terms-container">
+          <Link to="/buyer/become-seller" className="terms-back-link">
+            <ArrowRight size={16} aria-hidden="true" />
+            Back to seller application
+          </Link>
+
+          <header className="terms-header">
+            <span className="eyebrow">Tuklas Marketplace</span>
+            <h1>Seller Terms &amp; Conditions</h1>
+            <p>
+              Please read these terms before submitting a seller application
+              or offering products through the Tuklas marketplace.
+            </p>
+            <span className="terms-updated">Last updated: {termsUpdatedDate}</span>
+          </header>
+
+          <div className="terms-notice">
+            This seller agreement is a draft for the Tuklas marketplace and
+            should be reviewed by a qualified Philippine lawyer before launch.
+          </div>
+
+          <article className="terms-content">
+            <section>
+              <h2>1. Agreement and eligibility</h2>
+              <p>
+                By submitting a seller application, you confirm that you have
+                read and agree to these Seller Terms &amp; Conditions and the
+                general marketplace <Link to="/terms">Terms &amp; Conditions</Link>.
+                You must be at least 18 years old and have the authority to
+                provide the information and documents in your application.
+              </p>
+            </section>
+
+            <section>
+              <h2>2. Application and verification</h2>
+              <p>
+                You must provide the information and supporting documents
+                requested for your seller type. Submission is not automatic
+                approval. Tuklas administrators review applications and may
+                ask you to clarify or replace documents before making a
+                decision. You may not present an application or document as
+                verified until it has been reviewed.
+              </p>
+            </section>
+
+            <section>
+              <h2>3. Accurate account and shop information</h2>
+              <p>
+                Keep your account, contact, pickup, storefront, and payout
+                details accurate and current. You are responsible for
+                activity carried out through your account and for protecting
+                your sign-in credentials. Contact Tuklas promptly if you
+                believe your account has been accessed without permission.
+              </p>
+            </section>
+
+            <section>
+              <h2>4. Storefront and product listings</h2>
+              <p>
+                You are responsible for the accuracy and legality of your
+                product names, descriptions, prices, photos, categories, and
+                availability. Do not list unlawful, misleading, counterfeit,
+                or otherwise prohibited products. You must have the rights
+                needed to use all images and other content you submit.
+              </p>
+            </section>
+
+            <section>
+              <h2>5. Seller responsibilities and orders</h2>
+              <p>
+                You are responsible for product quality, keeping availability
+                information current, and fulfilling your obligations to
+                buyers. Review order details, respond to buyer or platform
+                requests, and follow the delivery and order instructions
+                shown by Tuklas. Buyers’ rights under applicable consumer
+                protection laws are not limited by these terms.
+              </p>
+            </section>
+
+            <section>
+              <h2>6. Fees</h2>
+              <p>
+                The current transaction fee is 3.0%: 2.3% for the HitPay
+                gateway and 0.7% for Tuklas Web. The 6.12% marketplace
+                commission fee applies only to completed orders. Review the
+                fee information displayed in the seller application and
+                marketplace before accepting an order.
+              </p>
+            </section>
+
+            <section>
+              <h2>7. Payout information</h2>
+              <p>
+                Provide payout details that belong to you or that you are
+                authorized to use, and keep them accurate. Payout processing
+                depends on the platform and payment-provider workflows
+                available at the time. Tuklas does not promise a payout
+                schedule that is not shown in the service.
+              </p>
+            </section>
+
+            <section>
+              <h2>8. Cancellations, returns, and buyer concerns</h2>
+              <p>
+                Cooperate with buyers and Tuklas when questions, cancellation
+                requests, returns, or other order concerns arise. Follow the
+                instructions and review decisions provided through the
+                marketplace. These terms do not remove any rights or
+                responsibilities that apply under Philippine law.
+              </p>
+            </section>
+
+            <section>
+              <h2>9. Verification documents and privacy</h2>
+              <p>
+                Submit genuine documents only for the requested verification
+                purpose. Application and account information is handled
+                according to the Tuklas <Link to="/privacy">Data Privacy Policy</Link>.
+                Do not include information belonging to another person unless
+                you are authorized to provide it.
+              </p>
+            </section>
+
+            <section>
+              <h2>10. Acceptable use and intellectual property</h2>
+              <p>
+                Do not use the marketplace to break the law, mislead or harm
+                another person, interfere with the service, access accounts
+                or data without permission, or post content you do not have
+                the right to use. Tuklas may remove content or restrict
+                access when reasonably needed to address misuse or meet
+                legal obligations.
+              </p>
+            </section>
+
+            <section>
+              <h2>11. Application decisions and account action</h2>
+              <p>
+                Tuklas may approve or decline an application after review and
+                may request updated information or documents. We may restrict
+                or suspend an account when reasonably needed to protect
+                users, the marketplace, or comply with law. Where
+                appropriate, we will provide information about the decision
+                through the service.
+              </p>
+            </section>
+
+            <section>
+              <h2>12. Changes and contact</h2>
+              <p>
+                We may update these terms as the marketplace changes. The
+                current version and update date will be shown on this page.
+                For questions, contact Tuklas at{' '}
+                <a href="mailto:hello@altf4.local">hello@altf4.local</a>.
+              </p>
+            </section>
+          </article>
+        </div>
+      </main>
+      <Footer />
+    </>
+  )
+}
+
+function DataPrivacyPolicy() {
+  return (
+    <>
+      <main className="terms-page">
+        <div className="terms-container">
+          <Link to="/register" className="terms-back-link">
+            <ArrowRight size={16} aria-hidden="true" />
+            Back to registration
+          </Link>
+
+          <header className="terms-header">
+            <span className="eyebrow">Tuklas Marketplace</span>
+            <h1>Data Privacy Policy</h1>
+            <p>
+              This notice describes how Tuklas may handle personal information
+              when you use the marketplace to discover local sellers and
+              products.
+            </p>
+            <span className="terms-updated">Last updated: {termsUpdatedDate}</span>
+          </header>
+
+          <div className="terms-notice">
+            This is a draft policy. Confirm that it matches Tuklas’s actual
+            data practices and have it reviewed by a qualified Philippine
+            privacy professional before launch.
+          </div>
+
+          <article className="terms-content">
+            <section>
+              <h2>1. Information we handle</h2>
+              <p>
+                Depending on how you use Tuklas, this may include account
+                details such as your name, email address, and optional phone
+                number; order and delivery details; messages or information
+                you provide to support; and basic technical information needed
+                to operate and protect the service. Cookie preferences may be
+                stored in your browser.
+              </p>
+            </section>
+
+            <section>
+              <h2>2. How information is used</h2>
+              <p>
+                Information may be used to create and secure accounts, verify
+                email addresses, process orders and deliveries, provide
+                customer support, maintain the marketplace, prevent misuse,
+                and meet legal obligations. We should only use information
+                for purposes that are explained to you or otherwise permitted
+                by law.
+              </p>
+            </section>
+
+            <section>
+              <h2>3. When information is shared</h2>
+              <p>
+                Information needed to fulfil an order may be shared with the
+                relevant seller or delivery provider. Payment details are
+                handled by the selected payment provider under its own
+                privacy terms. Tuklas may also use service providers to run
+                essential marketplace functions, or disclose information
+                when required by law. Access should be limited to what is
+                needed for those purposes.
+              </p>
+            </section>
+
+            <section>
+              <h2>4. Cookies and browser storage</h2>
+              <p>
+                Essential browser storage supports site functions and
+                remembers your cookie choice. Optional cookies or similar
+                technologies, if used, should only be enabled with your
+                choice. You can change that choice through “Cookie settings”
+                in the site footer.
+              </p>
+            </section>
+
+            <section>
+              <h2>5. Retention and security</h2>
+              <p>
+                Information should be retained only for as long as needed for
+                the purposes described here, including applicable legal,
+                accounting, and dispute-resolution requirements. Tuklas uses
+                reasonable safeguards to protect information, but no online
+                service can guarantee absolute security.
+              </p>
+            </section>
+
+            <section>
+              <h2>6. Your privacy rights</h2>
+              <p>
+                Subject to applicable law, including the Philippine Data
+                Privacy Act of 2012, you may have rights to be informed,
+                access or correct personal information, object to or request
+                blocking or deletion of certain processing, and raise a
+                concern with the National Privacy Commission. Some requests
+                may be limited by legal requirements.
+              </p>
+            </section>
+
+            <section>
+              <h2>7. Children’s information</h2>
+              <p>
+                Tuklas is not intended for children to use independently.
+                If you believe a child has provided personal information
+                without appropriate consent, contact Tuklas so the matter
+                can be reviewed.
+              </p>
+            </section>
+
+            <section>
+              <h2>8. Updates and contact</h2>
+              <p>
+                This notice may be updated as the marketplace changes. For
+                privacy questions or requests, contact Tuklas at{' '}
+                <a href="mailto:hello@altf4.local">hello@altf4.local</a>.
+                This contact address should be replaced with an active
+                privacy contact before launch. Also review our{' '}
+                <Link to="/terms">Terms of Service</Link>.
               </p>
             </section>
           </article>
@@ -1477,7 +1824,7 @@ function CookieConsent() {
               <Cookie size={21} />
             </span>
             <div>
-              <h2 id="cookie-consent-title">Cookies at ALT F4</h2>
+              <h2 id="cookie-consent-title">Cookies at Tuklas</h2>
               <p>
                 We use essential browser storage to make the marketplace work
                 and remember your choice. Choose whether to allow optional
@@ -1515,8 +1862,16 @@ function AppContent() {
   const location = useLocation()
   const currentPath = location.pathname
 
+  if (currentPath === '/seller-terms') {
+    return <SellerTermsAndConditions />
+  }
+
   if (currentPath === '/terms') {
     return <TermsAndConditions />
+  }
+
+  if (currentPath === '/privacy') {
+    return <DataPrivacyPolicy />
   }
 
   // Authentication pages
@@ -1526,6 +1881,10 @@ function AppContent() {
 
   if (currentPath === '/register') {
     return <Register />
+  }
+
+  if (currentPath === '/verify-email') {
+    return <EmailVerification />
   }
 
   if (currentPath === '/forgot-password' || currentPath === '/reset-password') {
@@ -1544,10 +1903,14 @@ function AppContent() {
   }
 
   if (currentPath === '/checkout' || currentPath === '/buyer/checkout') {
+    return <Navigate to="/buyer/cart" replace />
+  }
+
+  if (currentPath === '/buyer/payment-return') {
     return (
       <RequireAuth>
         <BuyerLayout>
-          <CheckoutPage />
+          <PaymentReturn />
         </BuyerLayout>
       </RequireAuth>
     )
@@ -1574,6 +1937,16 @@ function AppContent() {
     )
   }
 
+  if (currentPath === '/buyer/messages') {
+    return (
+      <RequireAuth>
+        <BuyerLayout>
+          <MessagesPage />
+        </BuyerLayout>
+      </RequireAuth>
+    )
+  }
+
   const trackingMatch = currentPath.match(/^\/buyer\/orders\/([^/]+)\/tracking$/)
   if (trackingMatch) {
     return (
@@ -1585,7 +1958,7 @@ function AppContent() {
     )
   }
 
-  if (currentPath === '/buyer/addresses') {
+  if (currentPath === '/buyer/addresses' || /^\/buyer\/addresses\/(?:new|[1-9]\d*\/edit)$/.test(currentPath)) {
     return (
       <RequireAuth>
         <BuyerLayout>
@@ -1595,12 +1968,28 @@ function AppContent() {
     )
   }
 
-  if (currentPath === '/buyer/become-seller') {
+  if (currentPath === '/buyer/account' || currentPath === '/buyer/profile') {
     return (
       <RequireAuth>
         <BuyerLayout>
-          <SellerApplication />
+          <AccountSettingsPage />
         </BuyerLayout>
+      </RequireAuth>
+    )
+  }
+
+  if (currentPath === '/buyer/wishlist') {
+    return (
+      <BuyerLayout>
+        <WishlistPage />
+      </BuyerLayout>
+    )
+  }
+
+  if (currentPath === '/buyer/become-seller') {
+    return (
+      <RequireAuth>
+        <SellerApplication />
       </RequireAuth>
     )
   }
@@ -1638,6 +2027,15 @@ function AppContent() {
             searchTerm={buyerSearchTerm}
           />
         )}
+      </BuyerLayout>
+    )
+  }
+
+  const sellerStoreMatch = currentPath.match(/^\/buyer\/store\/([^/]+)$/)
+  if (sellerStoreMatch) {
+    return (
+      <BuyerLayout>
+        <SellerStorefrontPage key={sellerStoreMatch[1]} sellerId={sellerStoreMatch[1]} />
       </BuyerLayout>
     )
   }

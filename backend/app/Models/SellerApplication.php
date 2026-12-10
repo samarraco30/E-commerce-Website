@@ -53,4 +53,9 @@ class SellerApplication extends Model
     {
         return $this->hasMany(SellerDiscount::class);
     }
+
+    public function buyerConversations(): HasMany
+    {
+        return $this->hasMany(BuyerSellerConversation::class);
+    }
 }

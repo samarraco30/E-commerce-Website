@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Package, Truck, XCircle } from 'lucide-react'
 import { ORDER_STAGES } from '../../data/orderTracking'
 import { useCart } from '../../context/useCart'
+import PageLoader from '../../components/common/PageLoader'
 import api from '../../services/api'
+import CancellationRequestModal from '../../components/buyer/CancellationRequestModal'
 import '../../styles/buyer/buyer-checkout.css'
 
 const stageDescriptions = [
@@ -16,10 +18,14 @@ const stageDescriptions = [
 ]
 
 export default function OrderTracking({ orderId }) {
-  const { orders, ordersLoading, ordersError, refreshOrders, updateOrderStatus } = useCart()
+  const { orders, ordersLoading, ordersError, refreshOrders } = useCart()
   const [error, setError] = useState('')
   const [reviewForms, setReviewForms] = useState({})
   const [submittedReviews, setSubmittedReviews] = useState([])
+  const [showCancellationModal, setShowCancellationModal] = useState(false)
+  const [cancellationError, setCancellationError] = useState('')
+  const [cancellationSubmitting, setCancellationSubmitting] = useState(false)
+  const [cancellationNotice, setCancellationNotice] = useState('')
   const order = orders.find(item => item.id === orderId)
   const statusIndex = ORDER_STAGES.indexOf(order?.status)
   const isCancelled = order?.status === 'Cancelled'
@@ -30,12 +36,20 @@ export default function OrderTracking({ orderId }) {
     refreshOrders()
   }, [refreshOrders])
 
-  const updateStatus = async status => {
+  const requestCancellation = async form => {
     try {
-      setError('')
-      await updateOrderStatus(order.id, status)
+      setCancellationSubmitting(true)
+      setCancellationError('')
+      await api.post(`/orders/${order.id}/cancellations`, form)
+      await refreshOrders()
+      setShowCancellationModal(false)
+      setCancellationNotice(order.paymentMethod === 'Cash on delivery'
+        ? 'Your eligible cash-on-delivery order has been cancelled.'
+        : 'Your cancellation request was sent for review.')
     } catch (updateError) {
-      setError(updateError.message)
+      setCancellationError(updateError.response?.data?.message || 'We could not submit the cancellation request.')
+    } finally {
+      setCancellationSubmitting(false)
     }
   }
 
@@ -54,12 +68,14 @@ export default function OrderTracking({ orderId }) {
   }
 
   if (!order) {
+    if (ordersLoading) return <PageLoader label="Loading your order" />
+
     return (
       <section className="buyer-tracking-page">
         <div className="buyer-checkout-empty">
           <Package size={36} />
           <h1>Order not found</h1>
-          <p>{ordersError || (ordersLoading ? 'Retrieving your saved order.' : 'This order may not belong to your account.')}</p>
+          <p>{ordersError || 'This order may not belong to your account.'}</p>
           <Link to="/buyer/orders">Back to order history</Link>
         </div>
       </section>
@@ -164,21 +180,39 @@ export default function OrderTracking({ orderId }) {
         )}
 
         {error && <p className="buyer-checkout-error" role="alert">{error}</p>}
+        {cancellationNotice && <p className="buyer-checkout-success" role="status">{cancellationNotice}</p>}
 
         {!isDelivered && !isCancelled && (
           <div className="buyer-tracking-demo-actions">
-            {statusIndex === 0 && (
+            {['Order placed', 'Preparing', 'Ready to ship'].includes(order.status)
+              && (order.paymentMethod !== 'GCash' || order.paymentStatus === 'failed' || order.paymentStatus === 'paid')
+              && !order.cancellationRequests?.some(item => ['pending', 'approved'].includes(item.status)) && (
               <button
                 type="button"
                 className="buyer-tracking-cancel"
-                onClick={() => updateStatus('Cancelled')}
+                onClick={() => {
+                  setCancellationError('')
+                  setCancellationNotice('')
+                  setShowCancellationModal(true)
+                }}
               >
-                Cancel order
+                Request cancellation
               </button>
             )}
           </div>
         )}
       </div>
+      <CancellationRequestModal
+        key={showCancellationModal ? order.id : 'closed'}
+        isOpen={showCancellationModal}
+        order={order}
+        busy={cancellationSubmitting}
+        error={cancellationError}
+        onClose={() => {
+          if (!cancellationSubmitting) setShowCancellationModal(false)
+        }}
+        onSubmit={requestCancellation}
+      />
     </section>
   )
 }

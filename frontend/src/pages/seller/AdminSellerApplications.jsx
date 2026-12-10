@@ -6,7 +6,8 @@ import './seller.css'
 
 const documentLabels = {
   governmentId: 'Government ID',
-  proofBusinessAddress: 'Proof of business address',
+  proofBusinessAddress: 'Proof of residency',
+  customerTransactionScreenshots: 'Recent customer transactions',
   leaseContract: 'Lease contract',
   locationSketch: 'Location sketch',
   businessRegistration: 'DTI / SEC registration',
@@ -16,6 +17,25 @@ const documentLabels = {
   fireSafetyCertificate: 'Fire safety certificate',
   occupancyPermit: 'Occupancy permit',
   sanitaryPermit: 'Sanitary permit'
+}
+const payoutMethodLabels = {
+  gcash: 'GCash',
+  maya: 'Maya',
+  bank_transfer: 'Bank transfer'
+}
+const fulfillmentLabels = {
+  delivery: 'Delivery',
+  store_pickup: 'Store pickup',
+  meetup: 'Meetup'
+}
+const documentStatusLabels = {
+  uploaded: 'Uploaded',
+  pending_verification: 'Pending verification',
+  under_review: 'Under review',
+  verified: 'Verified',
+  rejected: 'Rejected',
+  resubmission_required: 'Resubmission required',
+  not_uploaded: 'Not uploaded'
 }
 
 export default function AdminSellerApplications() {
@@ -82,6 +102,23 @@ export default function AdminSellerApplications() {
     }
   }
 
+  const reviewDocument = async (application, key, status) => {
+    const reviewerNote = ['rejected', 'resubmission_required'].includes(status)
+      ? window.prompt('Reason for this document decision:')
+      : ''
+    if (reviewerNote === null) return
+    setError('')
+    try {
+      await api.patch(`/admin/seller-applications/${application.id}/documents/${key}`, {
+        status,
+        reviewerNote
+      })
+      await loadApplications()
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'The document review could not be saved.')
+    }
+  }
+
   return (
     <main className="seller-page seller-admin-page">
       <Link to="/buyer" className="seller-back-link"><ArrowLeft size={17} /> Marketplace</Link>
@@ -103,19 +140,42 @@ export default function AdminSellerApplications() {
               <span>{application.category}</span>
             </header>
             <div className="seller-admin-details">
-              <p><strong>Business:</strong> {application.details.businessName} ({application.details.registrationType?.toUpperCase()})</p>
-              <p><strong>Address:</strong> {application.details.businessAddress}, {application.details.businessBarangay}, {application.details.businessCity}</p>
-              <p><strong>Pickup:</strong> {application.details.pickupAddress}, {application.details.pickupBarangay}, {application.details.pickupCity}</p>
+              {application.details.businessName && (
+                <p><strong>Business:</strong> {application.details.businessName} ({application.details.registrationType?.toUpperCase()})</p>
+              )}
+              {application.details.businessAddress && (
+                <p><strong>Business address:</strong> {application.details.businessAddress}, {application.details.businessBarangay}, {application.details.businessCity}</p>
+              )}
+              <p><strong>Pickup / dispatch:</strong> {application.details.pickupAddress || [
+                application.details.pickupBarangay,
+                application.details.pickupCity,
+                application.details.pickupProvince
+              ].filter(Boolean).join(', ')}</p>
               <p><strong>Contact:</strong> {application.details.shopPhone} · {application.details.shopEmail}</p>
-              <p><strong>Payout:</strong> {application.details.payoutBank} · {application.details.payoutAccountName} · {application.details.payoutAccountNumber}</p>
-              {application.details.shopeeAccount && <p><strong>Shopee account:</strong> {application.details.shopeeAccount}</p>}
+              <p><strong>Payout:</strong> {payoutMethodLabels[application.details.payoutMethod] || application.details.payoutBank}{application.details.payoutMethod === 'bank_transfer' && application.details.payoutBank ? ` · ${application.details.payoutBank}` : ''} · {application.details.payoutAccountName} · {application.details.payoutAccountNumber}</p>
+              <p><strong>Fulfillment:</strong> {(application.details.fulfillmentOptions || []).map(option => fulfillmentLabels[option] || option).join(', ') || 'Not specified'}</p>
+              {application.details.shopeeAccount && <p><strong>Social shop link:</strong> {application.details.shopeeAccount}</p>}
             </div>
             <div className="seller-admin-documents">
               <strong>Documents</strong>
               {Object.entries(application.documents || {}).length ? Object.entries(application.documents).map(([key]) => (
-                <button type="button" key={key} onClick={() => downloadDocument(application, key)}>
-                  <FileText size={15} /> {documentLabels[key] || key}
-                </button>
+                <div className="seller-admin-document-row" key={key}>
+                  <div className="seller-admin-document-heading">
+                    <button type="button" onClick={() => downloadDocument(application, key)}>
+                      <FileText size={15} /> {documentLabels[key] || key}
+                    </button>
+                    <span>{documentStatusLabels[application.documentStatuses?.[key]] || 'Uploaded'}</span>
+                  </div>
+                  <div className="seller-admin-document-actions">
+                    <button type="button" onClick={() => reviewDocument(application, key, 'under_review')}>Under review</button>
+                    <button type="button" onClick={() => reviewDocument(application, key, 'verified')}>Verify</button>
+                    <button type="button" onClick={() => reviewDocument(application, key, 'resubmission_required')}>Request resubmission</button>
+                    <button type="button" onClick={() => reviewDocument(application, key, 'rejected')}>Reject</button>
+                  </div>
+                  {application.documentReviews?.[key]?.reviewerNote && (
+                    <small>{application.documentReviews[key].reviewerNote}</small>
+                  )}
+                </div>
               )) : <span>No documents uploaded</span>}
             </div>
             <footer>
