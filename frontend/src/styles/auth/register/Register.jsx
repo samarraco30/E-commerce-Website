@@ -277,7 +277,7 @@ function Register() {
                 <Alert type="error" className="register-alert">{error}</Alert>
               )}
 
-              <div className="register-field">
+              <div className="register-field register-email-field">
                 <label htmlFor="register-email">Email Address <span aria-hidden="true">*</span></label>
                 <div className="register-input">
                   <input
@@ -291,7 +291,6 @@ function Register() {
                     onChange={handleChange}
                     autoComplete="email"
                     required
-                    autoFocus
                   />
                 </div>
                 {fieldErrors.email && (

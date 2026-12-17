@@ -1,0 +1,196 @@
+.seller-mode-switch-loading,
+.seller-mode-switch-error {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 0, rgb(234 237 255 / 62%), transparent 55%),
+    #f7f8fc;
+  color: #172033;
+}
+
+.seller-mode-switch-loading {
+  position: fixed;
+  z-index: 99999;
+  inset: 0;
+}
+
+.seller-mode-switch-loading-content {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  animation: seller-switch-fade-in .35s ease both;
+}
+
+.seller-mode-switch-logo {
+  display: block;
+  width: min(174px, 48vw);
+  height: auto;
+  margin-bottom: 5px;
+  object-fit: contain;
+}
+
+.seller-mode-switch-spinner {
+  width: 44px;
+  height: 44px;
+  border: 4px solid #dfe3f3;
+  border-top-color: #11147f;
+  border-radius: 50%;
+  animation: seller-switch-spin .8s linear infinite;
+}
+
+.seller-mode-switch-loading h1 {
+  margin: 8px 0 0;
+  color: #172033;
+  font-size: clamp(18px, 3vw, 23px);
+  font-weight: 750;
+}
+
+.seller-mode-switch-loading p {
+  margin: 0;
+  color: #707b90;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.seller-mode-switch-error-card {
+  display: grid;
+  width: min(100%, 480px);
+  justify-items: center;
+  padding: clamp(25px, 6vw, 42px);
+  border: 1px solid #e8ebf2;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 48px rgb(26 39 74 / 8%);
+  text-align: center;
+  animation: seller-switch-fade-in .4s ease both;
+}
+
+.seller-mode-switch-error-icon {
+  display: grid;
+  width: 68px;
+  height: 68px;
+  place-items: center;
+  border-radius: 22px;
+  background: #fff1e8;
+  color: #cb7139;
+  animation: seller-switch-icon-in .45s ease both;
+}
+
+.seller-mode-switch-error-code {
+  margin: 21px 0 0;
+  color: #9aa2b2;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+
+.seller-mode-switch-error-card h1 {
+  margin: 9px 0 0;
+  color: #172033;
+  font-size: clamp(22px, 5vw, 29px);
+  font-weight: 800;
+  letter-spacing: -.025em;
+}
+
+.seller-mode-switch-error-card h2 {
+  margin: 8px 0 0;
+  color: #323f58;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.seller-mode-switch-error-description {
+  max-width: 360px;
+  margin: 13px 0 0;
+  color: #707b90;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.seller-mode-switch-error-actions {
+  display: grid;
+  width: 100%;
+  gap: 9px;
+  margin-top: 25px;
+}
+
+.seller-mode-switch-error-actions button {
+  display: inline-flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  transition: background-color .18s ease, border-color .18s ease, transform .18s ease;
+}
+
+.seller-mode-switch-error-actions button:hover {
+  transform: translateY(-1px);
+}
+
+.seller-mode-switch-retry {
+  background: #11147f;
+  color: #fff;
+}
+
+.seller-mode-switch-retry:hover {
+  background: #080b68;
+}
+
+.seller-mode-switch-back {
+  border-color: #e2e6ee !important;
+  background: #fff;
+  color: #3e4a62;
+}
+
+.seller-mode-switch-back:hover {
+  border-color: #cbd2df !important;
+  background: #f8f9fc;
+}
+
+@keyframes seller-switch-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes seller-switch-fade-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes seller-switch-icon-in {
+  from { opacity: 0; transform: scale(.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (max-width: 480px) {
+  .seller-mode-switch-error-card {
+    border-radius: 12px;
+  }
+
+  .seller-mode-switch-error-description {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seller-mode-switch-loading-content,
+  .seller-mode-switch-spinner,
+  .seller-mode-switch-error-card,
+  .seller-mode-switch-error-icon {
+    animation-duration: .01ms;
+    animation-iteration-count: 1;
+  }
+
+  .seller-mode-switch-error-actions button {
+    transition: none;
+  }
+}

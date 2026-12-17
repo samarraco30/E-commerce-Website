@@ -24,8 +24,11 @@ import AddressBookPage from './pages/buyer/AddressBookPage'
 import AccountSettingsPage from './pages/buyer/AccountSettingsPage'
 import SellerApplication from './pages/seller/SellerApplication'
 import SellerDashboard from './pages/seller/SellerDashboard'
+import { SellerModeSwitchErrorPage, SellerModeSwitchingPage } from './pages/seller/SellerModeSwitchPages'
 import AdminDashboard from './pages/admin/AdminDashboard'
 import { useCart } from './context/useCart'
+import api from './services/api'
+import { hasAuthToken } from './utils/auth'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -334,16 +337,6 @@ function Header({ onSearch }) {
 
   return (
     <>
-      <div className="announcement">
-        <span>
-          Celebrating the makers and growers of Sta. Maria, Bulacan
-        </span>
-
-        <a href="#about">
-          Discover our community <ArrowRight size={13} />
-        </a>
-      </div>
-
       <header className="header">
         <div className="container nav-wrap">
 
@@ -913,6 +906,42 @@ function HomeProducts({
 // ============================================
 
 function Sellers() {
+  const [sellerApplicationStatus, setSellerApplicationStatus] = useState(null)
+
+  const isSeller = sellerApplicationStatus === 'approved'
+
+  useEffect(() => {
+    let active = true
+    let requestId = 0
+
+    const loadSellerApplication = async () => {
+      const currentRequestId = ++requestId
+
+      if (!hasAuthToken()) {
+        setSellerApplicationStatus(null)
+        return
+      }
+
+      try {
+        const { data } = await api.get('/seller/application')
+        if (!active || currentRequestId !== requestId) return
+        setSellerApplicationStatus(data.data?.status || null)
+      } catch (requestError) {
+        if (!active || currentRequestId !== requestId) return
+
+        if (requestError.response?.status === 401) {
+          setSellerApplicationStatus(null)
+          return
+        }
+      }
+    }
+
+    loadSellerApplication()
+    return () => {
+      active = false
+    }
+  }, [])
+
   return (
     <section className="section" id="sellers">
       <div className="container">
@@ -921,7 +950,7 @@ function Sellers() {
           eyebrow="People behind the products"
           title="Meet our local sellers"
           description="Every local business has a story. Discover the people and small enterprises behind the products."
-          link="Become a seller"
+          link={isSeller ? undefined : 'Become a seller'}
           href="/register"
         />
 
@@ -974,9 +1003,11 @@ function Sellers() {
             </p>
           </div>
 
-          <Link className="btn btn-accent" to="/register">
-            Become a Seller <ArrowUpRight size={17} />
-          </Link>
+          {!isSeller && (
+            <Link className="btn btn-accent" to="/register">
+              Become a Seller <ArrowUpRight size={17} />
+            </Link>
+          )}
         </div>
       </div>
     </section>
@@ -1238,6 +1269,42 @@ function About() {
 // ============================================
 
 function Footer() {
+  const [sellerApplicationStatus, setSellerApplicationStatus] = useState(null)
+
+  const isSeller = sellerApplicationStatus === 'approved'
+
+  useEffect(() => {
+    let active = true
+    let requestId = 0
+
+    const loadSellerApplication = async () => {
+      const currentRequestId = ++requestId
+
+      if (!hasAuthToken()) {
+        setSellerApplicationStatus(null)
+        return
+      }
+
+      try {
+        const { data } = await api.get('/seller/application')
+        if (!active || currentRequestId !== requestId) return
+        setSellerApplicationStatus(data.data?.status || null)
+      } catch (requestError) {
+        if (!active || currentRequestId !== requestId) return
+
+        if (requestError.response?.status === 401) {
+          setSellerApplicationStatus(null)
+          return
+        }
+      }
+    }
+
+    loadSellerApplication()
+    return () => {
+      active = false
+    }
+  }, [])
+
   return (
     <footer className="footer">
       <div className="container">
@@ -1288,7 +1355,9 @@ function Footer() {
             <b>Get started</b>
             <Link to="/login">Buyer login</Link>
             <Link to="/register">Create an account</Link>
-            <Link to="/register">Become a seller</Link>
+            {!isSeller && (
+              <Link to="/register">Become a seller</Link>
+            )}
             <Link to="/terms">Terms &amp; Conditions</Link>
             <button
               className="footer-cookie-settings"
@@ -1994,6 +2063,18 @@ function AppContent() {
     )
   }
 
+  if (currentPath === '/seller/switching') {
+    return (
+      <RequireAuth>
+        <SellerModeSwitchingPage />
+      </RequireAuth>
+    )
+  }
+
+  if (currentPath === '/seller/switch-error') {
+    return <SellerModeSwitchErrorPage />
+  }
+
   if (currentPath === '/seller') {
     return (
       <RequireAuth>
@@ -2013,7 +2094,13 @@ function AppContent() {
   if (currentPath === '/buyer') {
     return (
       <BuyerLayout>
-        {searchTerm => <BuyerDashboard searchTerm={searchTerm} />}
+        {(searchTerm, sellerState) => (
+          <BuyerDashboard
+            searchTerm={searchTerm}
+            isSeller={sellerState.isSeller}
+            sellerStatusKnown={sellerState.sellerStatusKnown}
+          />
+        )}
       </BuyerLayout>
     )
   }

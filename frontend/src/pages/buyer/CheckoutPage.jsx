@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, ArrowRight, Check, LockKeyhole, MapPin, PackageCheck, X } from 'lucide-react'
 import api from '../../services/api'
 import { useCart } from '../../context/useCart'
 import { useToast } from '../../context/ToastContext'
 import { clearAuthSession } from '../../utils/auth'
 import Alert from '../../components/common/Alert'
+import Modal from '../../components/common/Modal'
+import { useNavigationProtection } from '../../context/useNavigationProtection'
 import PhilippineLocationFields from '../../components/buyer/PhilippineLocationFields'
 import {
   addressToCheckoutDetails,
   formatAddress
 } from '../../data/addressUtils'
+import { getShippingBySeller } from '../../utils/checkoutItems'
 import { getAuthUser } from '../../utils/auth'
 import '../../styles/buyer/buyer-checkout.css'
 
@@ -85,6 +88,14 @@ const discountDescription = discount => {
   if (discount.type === 'minimum_spend') return `${formatPrice(discount.amount)} off with a ${formatPrice(discount.minimumSpend)} minimum spend`
   return `${discount.percentage}% discount`
 }
+const createIdempotencyKey = () => {
+  const bytes = new Uint8Array(16)
+  window.crypto.getRandomValues(bytes)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 export default function CheckoutPage({
   checkoutItems,
@@ -94,13 +105,46 @@ export default function CheckoutPage({
   onBackToCart,
   embeddedInCart = false
 }) {
+  const location = useLocation()
   const navigate = useNavigate()
   const accountUser = getAuthUser()
   const formRef = useRef(null)
+  const idempotencyKeyRef = useRef(null)
   const addressModalRef = useRef(null)
   const { removeItems, refreshOrders } = useCart()
   const { success: toastSuccess } = useToast()
   const items = checkoutItems
+  const idempotencyStorageKey = `tuklas.checkout.idempotency:${accountUser?.id || 'account'}:${JSON.stringify(
+    items.map(item => [item.id, item.quantity, item.selectedVariations || []])
+  )}`
+  const getIdempotencyKey = () => {
+    if (idempotencyKeyRef.current?.storageKey === idempotencyStorageKey) {
+      return idempotencyKeyRef.current.key
+    }
+    let key
+    try {
+      key = window.sessionStorage.getItem(idempotencyStorageKey)
+    } catch (storageError) {
+      console.error('Could not restore the checkout request key.', storageError)
+    }
+    key = key || createIdempotencyKey()
+    idempotencyKeyRef.current = { key, storageKey: idempotencyStorageKey }
+    try {
+      window.sessionStorage.setItem(idempotencyStorageKey, key)
+    } catch (storageError) {
+      console.error('Could not persist the checkout request key.', storageError)
+    }
+    return key
+  }
+  const rotateIdempotencyKey = () => {
+    const key = createIdempotencyKey()
+    idempotencyKeyRef.current = { key, storageKey: idempotencyStorageKey }
+    try {
+      window.sessionStorage.setItem(idempotencyStorageKey, key)
+    } catch (storageError) {
+      console.error('Could not rotate the failed checkout request key.', storageError)
+    }
+  }
   const subtotal = items.reduce((total, item) => total + Number(item.price) * Number(item.quantity), 0)
   const [step, setStep] = useState(1)
   const [savedAddresses, setSavedAddresses] = useState([])
@@ -121,6 +165,8 @@ export default function CheckoutPage({
   const [savingAddress, setSavingAddress] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [checkoutDirty, setCheckoutDirty] = useState(false)
+  const [showExitConfirmation, setShowExitConfirmation] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState(
     () => requestedPaymentMethod || 'Cash on delivery'
   )
@@ -130,6 +176,13 @@ export default function CheckoutPage({
   const [manualDiscountCode, setManualDiscountCode] = useState(
     () => requestedDiscountCode || null
   )
+  const clearNavigationProtection = useNavigationProtection(checkoutDirty || submitting, {
+    title: 'Leave Checkout?',
+    message: 'Your checkout details have not been submitted. Leaving now may discard the information you entered.',
+    stayLabel: 'Continue Checkout',
+    leaveLabel: 'Leave Checkout',
+    leaveDisabled: submitting
+  })
   const [discountValidation, setDiscountValidation] = useState(null)
   const activePaymentMethod = embeddedInCart
     ? requestedPaymentMethod || paymentMethod
@@ -150,7 +203,7 @@ export default function CheckoutPage({
   const appliedDiscount = currentDiscountValidation?.discount ?? null
   const discountError = currentDiscountValidation?.error ?? ''
   const checkingDiscount = items.length > 0 && !currentDiscountValidation
-  const shippingBySeller = new Map(items.map(item => [item.sellerId ?? 'sample', Number(item.shippingFee ?? 60)]))
+  const shippingBySeller = getShippingBySeller(items)
   const shippingFee = [...shippingBySeller.values()].reduce((total, fee) => total + fee, 0)
   const steps = [
     { number: 1, title: 'Contact' },
@@ -272,6 +325,7 @@ export default function CheckoutPage({
   }, [showAddressModal, savingAddress])
 
   const handleChange = event => {
+    setCheckoutDirty(true)
     setContactErrors(current => ({ ...current, [event.target.name]: '' }))
     setAddressSelectionError('')
     if (event.target.name === 'barangay') {
@@ -298,6 +352,7 @@ export default function CheckoutPage({
   }
 
   const handleAddressSelect = event => {
+    setCheckoutDirty(true)
     setAddressSelectionError('')
     if (event.target.value === 'add-new-address') {
       setNewAddress({
@@ -440,6 +495,7 @@ export default function CheckoutPage({
     }
     if (step < steps.length && !formRef.current?.reportValidity()) return
     setError('')
+    setCheckoutDirty(true)
     setStep(current => Math.min(current + 1, steps.length))
   }
 
@@ -452,7 +508,23 @@ export default function CheckoutPage({
 
   const applyDiscount = () => {
     if (!discountCode.trim()) return
+    setCheckoutDirty(true)
     setManualDiscountCode(discountCode.trim())
+  }
+
+  const handleBackToCart = () => {
+    if (checkoutDirty) {
+      setShowExitConfirmation(true)
+      return
+    }
+    onBackToCart()
+  }
+
+  const confirmExitCheckout = () => {
+    setShowExitConfirmation(false)
+    setCheckoutDirty(false)
+    clearNavigationProtection()
+    onBackToCart()
   }
 
   const handleSubmit = async event => {
@@ -462,6 +534,7 @@ export default function CheckoutPage({
     setSubmitting(true)
 
     try {
+      const idempotencyKey = getIdempotencyKey()
       const customer = {
         ...details,
         fullName: details.fullName.trim(),
@@ -493,7 +566,16 @@ export default function CheckoutPage({
         })),
         paymentMethod: activePaymentMethod,
         discountCode: appliedDiscount?.code
+      }, {
+        headers: { 'Idempotency-Key': idempotencyKey }
       })
+      try {
+        window.sessionStorage.removeItem(idempotencyStorageKey)
+      } catch (storageError) {
+        console.error('Could not clear the completed checkout request key.', storageError)
+      }
+      clearNavigationProtection()
+      setCheckoutDirty(false)
       if (activePaymentMethod === 'GCash') {
         if (!data.payment?.checkoutUrl) {
           throw new Error('The GCash checkout link was not returned. Please contact support before placing another order.')
@@ -513,6 +595,9 @@ export default function CheckoutPage({
         navigate('/buyer/orders', { replace: true })
       }
     } catch (submitError) {
+      if (submitError.response?.status === 502) {
+        rotateIdempotencyKey()
+      }
       const validationErrors = submitError.response?.data?.errors
       setError(validationErrors
         ? Object.values(validationErrors).flat()[0]
@@ -582,7 +667,12 @@ export default function CheckoutPage({
         </div>
           </div>
 
-          <form ref={formRef} className="buyer-checkout-step-form" onSubmit={handleSubmit}>
+          <form
+            ref={formRef}
+            className="buyer-checkout-step-form"
+            onChange={() => setCheckoutDirty(true)}
+            onSubmit={handleSubmit}
+          >
         {step === 1 && (
           <section className="buyer-checkout-card buyer-checkout-step-card">
             <div className="buyer-checkout-section-heading">
@@ -718,7 +808,10 @@ export default function CheckoutPage({
                   name="payment"
                   value="Cash on delivery"
                   checked={activePaymentMethod === 'Cash on delivery'}
-                  onChange={() => setPaymentMethod('Cash on delivery')}
+                  onChange={() => {
+                    setCheckoutDirty(true)
+                    setPaymentMethod('Cash on delivery')
+                  }}
                 />
                 <span>
                   <strong>Cash on delivery</strong>
@@ -731,7 +824,10 @@ export default function CheckoutPage({
                   name="payment"
                   value="GCash"
                   checked={activePaymentMethod === 'GCash'}
-                  onChange={() => setPaymentMethod('GCash')}
+                  onChange={() => {
+                    setCheckoutDirty(true)
+                    setPaymentMethod('GCash')
+                  }}
                 />
                 <span>
                   <strong>GCash</strong>
@@ -794,7 +890,7 @@ export default function CheckoutPage({
         <div className="buyer-checkout-navigation">
           {step === 1 ? (
             onBackToCart ? (
-              <button type="button" className="buyer-checkout-back" onClick={onBackToCart}>
+            <button type="button" className="buyer-checkout-back" onClick={handleBackToCart}>
                 <ArrowLeft size={16} /> Back to order summary
               </button>
             ) : (
@@ -884,6 +980,7 @@ export default function CheckoutPage({
           <form
             ref={addressModalRef}
             className="buyer-checkout-card buyer-address-modal buyer-checkout-address-modal"
+            onChange={() => setCheckoutDirty(true)}
             onSubmit={handleNewAddressSubmit}
             role="dialog"
             aria-modal="true"
@@ -1012,6 +1109,19 @@ export default function CheckoutPage({
           </form>
         </div>
       )}
+      <Modal
+        isOpen={showExitConfirmation}
+        onClose={() => setShowExitConfirmation(false)}
+        onConfirm={confirmExitCheckout}
+        title="Leave checkout?"
+        confirmLabel="Leave Checkout"
+        cancelLabel="Continue Checkout"
+        confirmVariant="danger"
+      >
+        <p className="confirmation-description">
+          The details entered in this checkout will be discarded. Your cart will remain saved.
+        </p>
+      </Modal>
     </section>
   )
 }

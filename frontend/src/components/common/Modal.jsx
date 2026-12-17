@@ -7,6 +7,8 @@ export default function Modal({
   onClose,
   title,
   children,
+  headerActions,
+  overlayClassName = '',
   className = '',
   confirmLabel,
   onConfirm,
@@ -37,6 +39,9 @@ export default function Modal({
     getFocusable()[0]?.focus()
 
     const handleKeyDown = event => {
+      const activeOverlays = document.querySelectorAll('.modal-overlay')
+      if (activeOverlays[activeOverlays.length - 1] !== dialog?.closest('.modal-overlay')) return
+
       if (event.key === 'Escape') {
         onCloseRef.current()
         return
@@ -78,7 +83,7 @@ export default function Modal({
 
   return (
     <div
-      className="modal-overlay"
+      className={`modal-overlay ${overlayClassName}`.trim()}
       onClick={event => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -90,14 +95,17 @@ export default function Modal({
       <div className={`modal ${className}`} ref={dialogRef} tabIndex={-1}>
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button
-            type="button"
-            className="modal-close"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <X size={20} />
-          </button>
+          <div className="modal-header-actions">
+            {headerActions}
+            <button
+              type="button"
+              className="modal-close"
+              onClick={onClose}
+              aria-label="Close"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
         <div className="modal-body">{children}</div>
         {(confirmLabel || onConfirm) && (

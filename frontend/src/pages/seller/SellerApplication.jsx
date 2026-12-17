@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, Clock3, Eye, FileImage, IdCard, LoaderCircle, MapPin, Store, Truck, X } from 'lucide-react'
 import Modal from '../../components/common/Modal'
+import { useNavigationProtection } from '../../context/useNavigationProtection'
 import PageLoader from '../../components/common/PageLoader'
 import api from '../../services/api'
 import { getAuthUser } from '../../utils/auth'
@@ -373,18 +374,16 @@ function applicationFormData(application, user) {
   }
 }
 
-function SellerApplicationHeader({ compact = false }) {
+function SellerApplicationHeader() {
   return (
     <header className="seller-onboarding-header">
       <Link to="/buyer" className="seller-onboarding-brand" aria-label="Tuklas home">
         <Store size={19} />
         <span>TUKLAS</span>
       </Link>
-      {!compact && (
-        <Link to="/buyer" className="seller-onboarding-dashboard-link">
-          <ArrowLeft size={15} /> Back to Buyer Dashboard
-        </Link>
-      )}
+      <Link to="/buyer" className="seller-onboarding-dashboard-link">
+        <ArrowLeft size={15} /> Back to Buyer Dashboard
+      </Link>
     </header>
   )
 }
@@ -421,7 +420,13 @@ export default function SellerApplication() {
   const submitInFlightRef = useRef(false)
   const editVersionRef = useRef(0)
   const unsavedChangesRef = useRef(false)
-  const submittedRef = useRef(false)
+  useNavigationProtection(hasUnsavedChanges || savingStep || submitting, {
+    title: 'Unsaved Seller Application',
+    message: 'Your seller application has changes that are not saved yet. Leaving this page could lose your progress.',
+    stayLabel: 'Continue Application',
+    leaveLabel: 'Leave Application',
+    leaveDisabled: savingStep || submitting
+  })
   const shopLogoPreview = useMemo(
     () => files.shopLogo
       ? URL.createObjectURL(files.shopLogo)
@@ -470,48 +475,6 @@ export default function SellerApplication() {
     const selectedIndex = governmentIdTypes.indexOf(form.governmentIdType)
     governmentIdOptionRefs.current[selectedIndex >= 0 ? selectedIndex : 0]?.focus()
   }, [governmentIdTypeOpen, form.governmentIdType])
-
-  useEffect(() => {
-    const warning = 'You have unsaved changes to your seller application. Leave this page?'
-    const activeUrl = window.location.href
-    const handleBeforeUnload = event => {
-      if (!unsavedChangesRef.current || submittedRef.current) return
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    const handlePopState = event => {
-      if (!unsavedChangesRef.current || submittedRef.current) return
-      if (window.confirm(warning)) {
-        unsavedChangesRef.current = false
-        return
-      }
-      event.stopImmediatePropagation()
-      window.history.pushState(window.history.state, '', activeUrl)
-    }
-    const handleDocumentClick = event => {
-      if (!unsavedChangesRef.current || submittedRef.current || !(event.target instanceof Element)) return
-      const link = event.target.closest('a[href]')
-      if (!link || link.target === '_blank') return
-
-      const destination = new URL(link.href, window.location.href)
-      if (destination.origin !== window.location.origin || destination.href === window.location.href) return
-      if (window.confirm(warning)) {
-        unsavedChangesRef.current = false
-        return
-      }
-      event.preventDefault()
-      event.stopImmediatePropagation()
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload)
-    window.addEventListener('popstate', handlePopState, true)
-    document.addEventListener('click', handleDocumentClick, true)
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload)
-      window.removeEventListener('popstate', handlePopState, true)
-      document.removeEventListener('click', handleDocumentClick, true)
-    }
-  }, [])
 
   const markUnsaved = () => {
     editVersionRef.current += 1
@@ -1263,7 +1226,6 @@ export default function SellerApplication() {
       setApplication(data.data)
       setFiles({})
       setStep(0)
-      submittedRef.current = true
       unsavedChangesRef.current = false
       setHasUnsavedChanges(false)
       setSaveStatus('saved')
@@ -1534,7 +1496,7 @@ export default function SellerApplication() {
   if (application?.status === 'pending') {
     return (
       <div className="seller-onboarding-page">
-        <SellerApplicationHeader compact />
+        <SellerApplicationHeader />
         <main className="seller-onboarding-container seller-submission-container">
           <header className="seller-onboarding-intro">
             <h1>Become a Local Seller</h1>

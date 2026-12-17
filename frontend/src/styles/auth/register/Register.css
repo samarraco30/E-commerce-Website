@@ -721,3 +721,144 @@
     gap: 0;
   }
 }
+
+@media (max-width: 540px) {
+  .register-page {
+    display: block;
+    min-height: 100svh;
+    padding: 0;
+    background: #fff;
+  }
+
+  .register-layout {
+    display: grid;
+    width: 100%;
+    height: auto;
+    min-height: 100svh;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+    background: #fff;
+    box-shadow: none;
+  }
+
+  .register-visual {
+    display: block;
+    height: clamp(72px, 12svh, 110px);
+  }
+
+  .register-illustration {
+    object-fit: cover;
+    object-position: center 12%;
+  }
+
+  .register-panel {
+    position: relative;
+    min-height: calc(100svh - clamp(72px, 12svh, 110px) + 12px);
+    align-items: flex-start;
+    justify-content: flex-start;
+    margin-top: -12px;
+    padding: 22px clamp(18px, 5vw, 26px) 30px;
+    overflow: visible;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .register-panel-inner {
+    max-width: 440px;
+    margin: 0 auto;
+  }
+
+  .register-panel-inner form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .register-panel-inner form > .register-alert {
+    order: 0;
+  }
+
+  .register-panel-inner form > .register-name-fields {
+    order: 1;
+  }
+
+  .register-panel-inner form > .register-email-field {
+    order: 2;
+  }
+
+  .register-panel-inner form > .register-field:not(.register-email-field) {
+    order: 3;
+  }
+
+  .register-panel-inner form > .register-terms {
+    order: 4;
+  }
+
+  .register-panel-inner form > .register-submit-button {
+    order: 5;
+  }
+
+  .register-heading {
+    margin-bottom: 15px;
+  }
+
+  .register-heading h1 {
+    margin-top: 0;
+    margin-bottom: 4px;
+    font-size: 22px;
+  }
+
+  .register-heading p {
+    font-size: 11px;
+  }
+
+  .register-name-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .register-field {
+    margin-bottom: 10px;
+  }
+
+  .register-field label {
+    margin-bottom: 4px;
+    font-size: 10px;
+  }
+
+  .register-input {
+    height: 40px;
+    padding: 0 9px;
+    border-radius: 7px;
+  }
+
+  .register-input input {
+    font-size: 11px;
+  }
+
+  .register-password-hint {
+    font-size: 10px;
+  }
+
+  .register-terms {
+    margin: 5px 0 12px;
+  }
+
+  .register-terms label {
+    font-size: 10px;
+  }
+
+  .register-submit-button {
+    min-height: 40px;
+    border-radius: 7px;
+    font-size: 11px;
+  }
+
+  .register-bottom {
+    margin-top: 12px;
+    font-size: 10px;
+  }
+
+  .register-guest-link {
+    margin-top: 6px;
+    font-size: 10px;
+  }
+}

@@ -9,6 +9,7 @@ import CheckoutPage from './CheckoutPage'
 import api from '../../services/api'
 import { formatAddress } from '../../data/addressUtils'
 import { normalizeMarketplaceProduct } from '../../utils/productImages'
+import { getShippingBySeller } from '../../utils/checkoutItems'
 import '../../styles/buyer/buyer-dashboard.css'
 import '../../styles/buyer/buyer-cart.css'
 import '../../styles/buyer/buyer-products.css'
@@ -95,7 +96,7 @@ export default function CartPage() {
   const discountError = currentDiscountValidation?.error ?? ''
   const checkingDiscount = selectedItems.length > 0 && !currentDiscountValidation
   const discountAmount = Number(appliedDiscount?.discountAmount || 0)
-  const shippingFee = [...new Map(selectedItems.map(item => [item.sellerId ?? 'sample', Number(item.shippingFee ?? 60)])).values()]
+  const shippingFee = [...getShippingBySeller(selectedItems).values()]
     .reduce((total, fee) => total + fee, 0)
   const shopGroups = [...items.reduce((groups, item) => {
     const shopKey = item.sellerId == null

@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   BarChart3,
+  BadgeCheck,
   Bell,
   Boxes,
   CheckCircle2,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
   CircleDollarSign,
   ClipboardList,
+  Clock3,
   Download,
+  FileText,
   LayoutDashboard,
   LogOut,
+  Menu,
+  MessageCircle,
   Package,
   MessageSquareText,
+  MapPin,
   AlertTriangle,
   Plus,
   Percent,
   Search,
   Star,
   Store,
+  X,
   Upload
 } from 'lucide-react'
 import api from '../../services/api'
@@ -29,9 +37,11 @@ import { formatAddress } from '../../data/addressUtils'
 import Alert from '../../components/common/Alert'
 import ConfirmationDialog from '../../components/common/ConfirmationDialog'
 import Modal from '../../components/common/Modal'
+import { useNavigationProtection } from '../../context/useNavigationProtection'
 import PageLoader from '../../components/common/PageLoader'
 import ConversationInbox from '../../components/messaging/ConversationInbox'
 import { clearAuthSession, getAuthUser } from '../../utils/auth'
+import { SellerModeSwitchLoadingScreen } from './SellerModeSwitchPages'
 import './seller.css'
 
 const categorySubcategories = {
@@ -137,18 +147,29 @@ const emptyProduct = {
 const sections = [
   ['overview', 'Dashboard', LayoutDashboard],
   ['products', 'My Products', Package],
-  ['orders', 'Orders', ClipboardList],
   ['inventory', 'Inventory Management', Boxes],
+  ['orders', 'Orders', ClipboardList],
+  ['orderRequests', 'Cancellations & Returns', AlertTriangle],
+  ['discounts', 'Promotions / Discounts', Percent],
+  ['settings', 'Store Profile', Store],
   ['analytics', 'Sales and Analytics', BarChart3],
   ['messages', 'Messages', MessageSquareText],
   ['feedback', 'Customer Reviews', Star],
-  ['discounts', 'Promotions / Discounts', Percent],
-  ['settings', 'Store Profile', Store],
-  ['orderRequests', 'Cancellations & Returns', AlertTriangle],
-  ['wallet', 'Wallet', CircleDollarSign],
 ]
 
 const formatPeso = amount => `₱${Number(amount || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 })}`
+const formatNotificationTime = value => {
+  const timestamp = new Date(value || Date.now()).getTime()
+  if (!Number.isFinite(timestamp)) return 'Recently'
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000))
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} hr${hours === 1 ? '' : 's'} ago`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`
+  return new Date(timestamp).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })
+}
 const formatPesoFixed = amount => `₱${Number(amount || 0).toLocaleString('en-PH', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
@@ -184,11 +205,30 @@ const formatProductUpdatedAt = value => {
     : 'Save your changes to update this product.'
 }
 const discountLabel = discount => {
-  if (discount.type === 'fixed_amount') return `${formatPeso(discount.amount)} off`
-  if (discount.type === 'minimum_spend') return `${formatPeso(discount.amount)} off on spends of ${formatPeso(discount.minimum_spend)} or more`
-  return `${discount.percentage}% off`
+  const value = discount.type === 'fixed_amount' || discount.type === 'minimum_spend'
+    ? `${formatPeso(discount.amount)} off`
+    : `${discount.percentage}% off`
+  return discount.minimum_spend
+    ? `${value} · Minimum spend ${formatPeso(discount.minimum_spend)}`
+    : value
+}
+const getPromotionStatus = discount => {
+  if (!discount.is_active) return 'paused'
+  const now = Date.now()
+  const startsAt = discount.starts_at ? new Date(discount.starts_at).getTime() : null
+  const endsAt = discount.ends_at ? new Date(discount.ends_at).getTime() : null
+  if (startsAt && startsAt > now) return 'scheduled'
+  if (endsAt && endsAt < now) return 'ended'
+  return 'active'
+}
+const toDateTimeLocal = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 const productStatus = product => {
+  if (product.adminSuspended) return 'restricted'
   if (!product.isActive) return 'draft'
   if (Number(product.stock) <= 0) return 'out-of-stock'
   if (Number(product.stock) <= Number(product.criticalStockLevel ?? 5)) return 'critical'
@@ -197,21 +237,37 @@ const productStatus = product => {
 
 export default function SellerDashboard() {
   const { success: toastSuccess } = useToast()
+  const location = useLocation()
   const navigate = useNavigate()
+  const startedSellerModeSwitch = location.state?.sellerModeSwitch === true
   const accountUser = getAuthUser()
+  const notificationReadStorageKey = `seller-notifications-read-${accountUser?.id || accountUser?.email || 'account'}`
   const [section, setSection] = useState('overview')
+  const [isCompactNavigation, setIsCompactNavigation] = useState(() => window.matchMedia('(max-width: 900px)').matches)
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !window.matchMedia('(max-width: 900px)').matches)
+  const [switchingFromBuyer, setSwitchingFromBuyer] = useState(startedSellerModeSwitch)
   const [dashboardDate] = useState(() => Date.now())
-  const [dashboardSearch, setDashboardSearch] = useState('')
   const [productSearch, setProductSearch] = useState('')
   const [productCategoryFilter, setProductCategoryFilter] = useState('All categories')
   const [productStatusFilter, setProductStatusFilter] = useState('all')
   const [productPage, setProductPage] = useState(1)
+  const [inventorySearch, setInventorySearch] = useState('')
+  const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('All categories')
+  const [inventoryStockFilter, setInventoryStockFilter] = useState('all')
+  const [inventoryPage, setInventoryPage] = useState(1)
+  const [inventoryAdjustmentProduct, setInventoryAdjustmentProduct] = useState(null)
+  const [inventoryRestockQuantity, setInventoryRestockQuantity] = useState('1')
+  const [inventoryBatchNote, setInventoryBatchNote] = useState('')
+  const [inventorySaving, setInventorySaving] = useState(false)
   const [showProductForm, setShowProductForm] = useState(false)
+  const [productFormDirty, setProductFormDirty] = useState(false)
+  const [showProductDiscardConfirmation, setShowProductDiscardConfirmation] = useState(false)
   const [publishReviewOpen, setPublishReviewOpen] = useState(false)
   const [productSaveResult, setProductSaveResult] = useState(null)
   const [dashboard, setDashboard] = useState(null)
   const [application, setApplication] = useState(null)
   const [sellerOrders, setSellerOrders] = useState([])
+  const [sellerConversations, setSellerConversations] = useState([])
   const [orderRequests, setOrderRequests] = useState({ cancellations: [], returns: [] })
   const [discounts, setDiscounts] = useState([])
   const [promotionEligible, setPromotionEligible] = useState(false)
@@ -236,7 +292,24 @@ export default function SellerDashboard() {
     startsAt: '',
     endsAt: ''
   })
+  const [promotionTab, setPromotionTab] = useState('active')
+  const [editingDiscount, setEditingDiscount] = useState(null)
+  const [discountEditForm, setDiscountEditForm] = useState({
+    code: '',
+    status: 'active',
+    type: 'percentage',
+    value: '',
+    minimumSpend: '',
+    startsAt: '',
+    endsAt: ''
+  })
+  const [discountSaving, setDiscountSaving] = useState(false)
+  const [discountError, setDiscountError] = useState('')
   const [reviewResponses, setReviewResponses] = useState({})
+  const [reviewFilter, setReviewFilter] = useState('all')
+  const [reviewRatingFilter, setReviewRatingFilter] = useState('all')
+  const [reviewSort, setReviewSort] = useState('recent')
+  const [reviewPage, setReviewPage] = useState(1)
   const [trackingNumbers, setTrackingNumbers] = useState({})
   const [orderStatusFilter, setOrderStatusFilter] = useState('All')
   const [selectedOrderId, setSelectedOrderId] = useState(null)
@@ -245,13 +318,42 @@ export default function SellerDashboard() {
   const [orderPaymentFilter, setOrderPaymentFilter] = useState('All payment methods')
   const [showMoreOrderFilters, setShowMoreOrderFilters] = useState(false)
   const [orderPage, setOrderPage] = useState(1)
+  const [analyticsPeriod, setAnalyticsPeriod] = useState('Monthly')
+  const [notificationFilter, setNotificationFilter] = useState('All')
+  const [readNotificationIds, setReadNotificationIds] = useState(() => {
+    try {
+      const savedIds = JSON.parse(window.localStorage.getItem(notificationReadStorageKey) || '[]')
+      return new Set(Array.isArray(savedIds) ? savedIds.filter(id => typeof id === 'string') : [])
+    } catch (storageError) {
+      console.error('Could not load seller notification read state.', storageError)
+      return new Set()
+    }
+  })
   const [shopForm, setShopForm] = useState(null)
+  const [shopFormDirty, setShopFormDirty] = useState(false)
+  const [shopLogoFile, setShopLogoFile] = useState(null)
+  const [shopBannerFile, setShopBannerFile] = useState(null)
+  const [shopDocumentUploading, setShopDocumentUploading] = useState('')
   const [error, setError] = useState('')
   const [ordersRefreshError, setOrdersRefreshError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  useNavigationProtection(
+    (showProductForm && productFormDirty) || shopFormDirty,
+    {
+      title: shopFormDirty ? 'Unsaved Shop Settings' : 'Unsaved Product Changes',
+      message: shopFormDirty
+        ? 'Your shop settings have not been saved. Leaving this page could discard your edits.'
+        : 'Your product changes have not been saved. Leaving this page could discard your edits.',
+      stayLabel: 'Continue Editing',
+      leaveLabel: 'Leave Page',
+      leaveDisabled: saving
+    }
+  )
   const productEditorFormRef = useRef(null)
   const productImageInputRef = useRef(null)
+  const shopLogoInputRef = useRef(null)
+  const shopBannerInputRef = useRef(null)
   const [pendingConfirmation, setPendingConfirmation] = useState(null)
   const [confirmingAction, setConfirmingAction] = useState(false)
   const productImagePreviews = useMemo(
@@ -266,6 +368,49 @@ export default function SellerDashboard() {
     () => videoFile ? URL.createObjectURL(videoFile) : '',
     [videoFile]
   )
+  const shopLogoPreview = useMemo(
+    () => shopLogoFile ? URL.createObjectURL(shopLogoFile) : '',
+    [shopLogoFile]
+  )
+  const shopBannerPreview = useMemo(
+    () => shopBannerFile ? URL.createObjectURL(shopBannerFile) : '',
+    [shopBannerFile]
+  )
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 900px)')
+    const updateNavigationMode = event => {
+      setIsCompactNavigation(event.matches)
+      setIsSidebarOpen(!event.matches)
+    }
+
+    mediaQuery.addEventListener('change', updateNavigationMode)
+    return () => mediaQuery.removeEventListener('change', updateNavigationMode)
+  }, [])
+
+  useEffect(() => {
+    if (!isCompactNavigation || !isSidebarOpen) return undefined
+
+    const previousOverflow = document.body.style.overflow
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setIsSidebarOpen(false)
+    }
+
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [isCompactNavigation, isSidebarOpen])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(notificationReadStorageKey, JSON.stringify([...readNotificationIds]))
+    } catch (storageError) {
+      console.error('Could not save seller notification read state.', storageError)
+    }
+  }, [notificationReadStorageKey, readNotificationIds])
   const priceBreakdown = publishPriceBreakdown(productForm.price)
   const publishStock = productForm.variations.length
     ? productForm.variationCombinations.reduce((total, combination) => total + Number(combination.stock || 0), 0)
@@ -277,23 +422,31 @@ export default function SellerDashboard() {
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl)
   }, [productImagePreviews, producerImagePreviews, videoPreviewUrl])
 
+  useEffect(() => () => {
+    if (shopLogoPreview) URL.revokeObjectURL(shopLogoPreview)
+    if (shopBannerPreview) URL.revokeObjectURL(shopBannerPreview)
+  }, [shopLogoPreview, shopBannerPreview])
+
   const loadSellerData = useCallback(async () => {
-    const [dashboardResponse, applicationResponse, ordersResponse, requestResponse, discountsResponse, reviewsResponse] = await Promise.all([
+    const [dashboardResponse, applicationResponse, ordersResponse, requestResponse, discountsResponse, reviewsResponse, conversationsResponse] = await Promise.all([
       api.get('/seller/dashboard'),
       api.get('/seller/application'),
       api.get('/seller/orders'),
       api.get('/seller/order-requests'),
       api.get('/seller/discounts'),
-      api.get('/seller/reviews')
+      api.get('/seller/reviews'),
+      api.get('/messages')
     ])
     setDashboard(dashboardResponse.data)
     setApplication(applicationResponse.data.data)
     setShopForm(applicationResponse.data.data?.details || {})
+    setShopFormDirty(false)
     setSellerOrders(ordersResponse.data.data)
     setOrderRequests(requestResponse.data.data)
     setDiscounts(discountsResponse.data.data)
     setPromotionEligible(discountsResponse.data.promotionEligible === true)
     setReviews(reviewsResponse.data.data)
+    setSellerConversations(conversationsResponse.data.data.filter(conversation => conversation.isSeller))
   }, [])
 
   useEffect(() => {
@@ -304,18 +457,29 @@ export default function SellerDashboard() {
         const sellerApplication = applicationResponse.data.data
         setApplication(sellerApplication)
         setShopForm(sellerApplication?.details || {})
+        setShopFormDirty(false)
         if (!sellerApplication) {
+          if (startedSellerModeSwitch) {
+            navigate('/seller/switch-error', { replace: true })
+            return
+          }
           setError('An approved seller account is required.')
           return
         }
-        if (sellerApplication?.status !== 'approved') return
+        if (sellerApplication.status !== 'approved') {
+          if (startedSellerModeSwitch) {
+            navigate('/seller/switch-error', { replace: true })
+          }
+          return
+        }
 
-        const [dashboardResponse, ordersResponse, requestResponse, discountsResponse, reviewsResponse] = await Promise.all([
+        const [dashboardResponse, ordersResponse, requestResponse, discountsResponse, reviewsResponse, conversationsResponse] = await Promise.all([
           api.get('/seller/dashboard'),
           api.get('/seller/orders'),
           api.get('/seller/order-requests'),
           api.get('/seller/discounts'),
-          api.get('/seller/reviews')
+          api.get('/seller/reviews'),
+          api.get('/messages')
         ])
         if (!active) return
         setDashboard(dashboardResponse.data)
@@ -324,19 +488,28 @@ export default function SellerDashboard() {
         setDiscounts(discountsResponse.data.data)
         setPromotionEligible(discountsResponse.data.promotionEligible === true)
         setReviews(reviewsResponse.data.data)
+        setSellerConversations(conversationsResponse.data.data.filter(conversation => conversation.isSeller))
       })
       .catch(requestError => {
         if (active) {
-          setError(requestError.response?.data?.message || 'We could not load your seller dashboard.')
+          if (startedSellerModeSwitch) {
+            console.error('Could not prepare seller dashboard after switching modes.', requestError)
+            navigate('/seller/switch-error', { replace: true })
+          } else {
+            setError(requestError.response?.data?.message || 'We could not load your seller dashboard.')
+          }
         }
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (active) {
+          setLoading(false)
+          if (startedSellerModeSwitch) setSwitchingFromBuyer(false)
+        }
       })
     return () => {
       active = false
     }
-  }, [])
+  }, [navigate, startedSellerModeSwitch])
 
   const respondToOrderRequest = async (type, item, decision) => {
     const explanation = window.prompt(
@@ -418,13 +591,15 @@ export default function SellerDashboard() {
     const refreshInsights = async () => {
       if (document.visibilityState === 'hidden') return
       try {
-        const [dashboardResponse, reviewsResponse] = await Promise.all([
+        const [dashboardResponse, reviewsResponse, conversationsResponse] = await Promise.all([
           api.get('/seller/dashboard'),
-          api.get('/seller/reviews')
+          api.get('/seller/reviews'),
+          api.get('/messages')
         ])
         if (active) {
           setDashboard(dashboardResponse.data)
           setReviews(reviewsResponse.data.data)
+          setSellerConversations(conversationsResponse.data.data.filter(conversation => conversation.isSeller))
         }
       } catch (requestError) {
         if (active) setOrdersRefreshError(requestError.response?.data?.message || 'We could not refresh seller reports.')
@@ -474,24 +649,7 @@ export default function SellerDashboard() {
     setError('')
   }
 
-  const handleDashboardSearch = event => {
-    event.preventDefault()
-    const query = dashboardSearch.trim().toLowerCase()
-    if (!query) return
-
-    const productMatch = (dashboard?.products || []).some(product =>
-      `${product.name || ''} ${product.category || ''} ${product.sku || ''}`.toLowerCase().includes(query)
-    )
-    if (productMatch) {
-      setSection('products')
-    } else {
-      setOrderSearch(dashboardSearch.trim())
-      setOrderPage(1)
-      setSection('orders')
-    }
-  }
-
-  const handleLogout = async () => {
+  const performLogout = async () => {
     try {
       await api.post('/auth/logout')
     } catch (requestError) {
@@ -560,6 +718,7 @@ export default function SellerDashboard() {
       }
       setEditingProduct(null)
       setProductForm(emptyProduct)
+      setProductFormDirty(false)
       setProductImageFiles([])
       setProducerImageFiles([])
       setVideoFile(null)
@@ -618,6 +777,7 @@ export default function SellerDashboard() {
   const editProduct = product => {
     setEditingProduct(product)
     setShowProductForm(true)
+    setProductFormDirty(false)
     setPublishReviewOpen(false)
     setProductForm({
       name: product.name,
@@ -650,10 +810,38 @@ export default function SellerDashboard() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const saveInventoryStock = async () => {
+    if (!inventoryAdjustmentProduct || inventorySaving) return
+    const quantity = Number(inventoryRestockQuantity)
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      setError('Enter a whole number of at least 1 for the restock quantity.')
+      return
+    }
+
+    setInventorySaving(true)
+    clearFeedback()
+    try {
+      await api.post(`/seller/products/${inventoryAdjustmentProduct.id}/restock`, {
+        quantity,
+        batchNote: inventoryBatchNote.trim() || null
+      })
+      await loadSellerData()
+      toastSuccess('Inventory restocked', `${inventoryAdjustmentProduct.name} stock increased by ${quantity}.`)
+      setInventoryAdjustmentProduct(null)
+      setInventoryRestockQuantity('1')
+      setInventoryBatchNote('')
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Could not update inventory.')
+    } finally {
+      setInventorySaving(false)
+    }
+  }
+
   const discardProductChanges = () => {
     setShowProductForm(false)
     setEditingProduct(null)
     setProductForm(emptyProduct)
+    setProductFormDirty(false)
     setProductImageFiles([])
     setProducerImageFiles([])
     setVideoFile(null)
@@ -662,6 +850,15 @@ export default function SellerDashboard() {
     setExistingVideoUrl('')
     setMediaWarning('')
     clearFeedback()
+  }
+
+  const requestCloseProductForm = () => {
+    if (saving) return
+    if (productFormDirty) {
+      setShowProductDiscardConfirmation(true)
+      return
+    }
+    discardProductChanges()
   }
 
   const uploadSelectedImages = async (event, mediaType, selectedFiles) => {
@@ -817,10 +1014,29 @@ export default function SellerDashboard() {
         payoutAccountName: shopForm.payoutAccountName || '',
         payoutBank: shopForm.payoutBank || '',
         payoutAccountNumber: shopForm.payoutAccountNumber || '',
-        shippingFee: Number(shopForm.shippingFee ?? 60)
+        shippingFee: Number(shopForm.shippingFee ?? 60),
+        freeShippingMinimum: shopForm.freeShippingMinimum === '' || shopForm.freeShippingMinimum == null
+          ? null
+          : Number(shopForm.freeShippingMinimum),
+        storeHours: shopForm.storeHours || '',
+        documentExpiryDates: {
+          businessRegistration: shopForm.documentExpiryDates?.businessRegistration || null,
+          mayorPermit: shopForm.documentExpiryDates?.mayorPermit || null
+        }
       })
       setApplication(data.data)
       setShopForm(data.data.details)
+      if (shopLogoFile || shopBannerFile) {
+        const brandingForm = new FormData()
+        if (shopLogoFile) brandingForm.append('shopLogo', shopLogoFile)
+        if (shopBannerFile) brandingForm.append('shopBanner', shopBannerFile)
+        const brandingResponse = await api.post('/seller/shop/branding', brandingForm)
+        setApplication(brandingResponse.data.data)
+        setShopForm(brandingResponse.data.data.details)
+        setShopLogoFile(null)
+        setShopBannerFile(null)
+      }
+      setShopFormDirty(false)
       toastSuccess('Shop settings saved', 'Your changes are now live.')
       await loadSellerData()
     } catch (requestError) {
@@ -831,6 +1047,29 @@ export default function SellerDashboard() {
       )
     } finally {
       setSaving(false)
+    }
+  }
+
+  const uploadShopDocument = async (event, document) => {
+    const file = event.currentTarget.files?.[0]
+    const input = event.currentTarget
+    if (!file) return
+
+    setShopDocumentUploading(document)
+    clearFeedback()
+    try {
+      const body = new FormData()
+      body.append('file', file)
+      const expiresAt = shopForm.documentExpiryDates?.[document]
+      if (expiresAt) body.append('expiresAt', expiresAt)
+      const { data } = await api.post(`/seller/shop/documents/${document}`, body)
+      setApplication(data.data)
+      toastSuccess('Document uploaded', 'The updated document is awaiting verification.')
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'We could not upload this document.')
+    } finally {
+      setShopDocumentUploading('')
+      input.value = ''
     }
   }
 
@@ -873,6 +1112,10 @@ export default function SellerDashboard() {
         await removeProduct(pendingConfirmation.item)
       } else if (pendingConfirmation.type === 'cancel-order') {
         await cancelOrder(pendingConfirmation.item)
+      } else if (pendingConfirmation.type === 'switch-buyer') {
+        navigate('/buyer')
+      } else if (pendingConfirmation.type === 'logout') {
+        await performLogout()
       }
     } finally {
       setConfirmingAction(false)
@@ -889,13 +1132,13 @@ export default function SellerDashboard() {
     }
     try {
       await api.post('/seller/discounts', {
-        name: discountForm.name,
+        name: discountForm.name.trim() || discountForm.code.trim().toUpperCase(),
         code: discountForm.code,
         type: discountForm.type,
         ...(discountForm.type === 'percentage'
           ? { percentage: Number(discountForm.value) }
           : { amount: Number(discountForm.value) }),
-        ...(discountForm.type === 'minimum_spend' ? { minimumSpend: Number(discountForm.minimumSpend) } : {}),
+        minimumSpend: discountForm.minimumSpend ? Number(discountForm.minimumSpend) : null,
         maxUses: discountForm.maxUses ? Number(discountForm.maxUses) : null,
         startsAt: discountForm.startsAt || null,
         endsAt: discountForm.endsAt || null
@@ -928,6 +1171,62 @@ export default function SellerDashboard() {
     }
   }
 
+  const openDiscountEditor = discount => {
+    setDiscountError('')
+    setEditingDiscount(discount)
+    setDiscountEditForm({
+      code: discount.code || '',
+      status: discount.is_active ? 'active' : 'paused',
+      type: discount.type || 'percentage',
+      value: String(discount.type === 'percentage' ? discount.percentage || '' : discount.amount || ''),
+      minimumSpend: discount.minimum_spend == null ? '' : String(discount.minimum_spend),
+      startsAt: toDateTimeLocal(discount.starts_at),
+      endsAt: toDateTimeLocal(discount.ends_at)
+    })
+  }
+
+  const saveEditedDiscount = async event => {
+    event.preventDefault()
+    if (!editingDiscount) return
+    setDiscountSaving(true)
+    try {
+      await api.patch(`/seller/discounts/${editingDiscount.id}`, {
+        name: editingDiscount.name || discountEditForm.code.trim().toUpperCase(),
+        code: discountEditForm.code.trim().toUpperCase(),
+        type: discountEditForm.type,
+        ...(discountEditForm.type === 'percentage'
+          ? { percentage: Number(discountEditForm.value) }
+          : { amount: Number(discountEditForm.value) }),
+        minimumSpend: discountEditForm.minimumSpend ? Number(discountEditForm.minimumSpend) : null,
+        startsAt: discountEditForm.startsAt || null,
+        endsAt: discountEditForm.endsAt || null,
+        isActive: discountEditForm.status === 'active'
+      })
+      await loadSellerData()
+      setEditingDiscount(null)
+      toastSuccess('Promotion updated', `Voucher ${discountEditForm.code} was updated.`)
+    } catch (requestError) {
+      const validationMessage = Object.values(requestError.response?.data?.errors || {}).flat()[0]
+      setDiscountError(validationMessage || requestError.response?.data?.message || 'We could not update this promotion.')
+    } finally {
+      setDiscountSaving(false)
+    }
+  }
+
+  const toggleDiscountActive = async discount => {
+    const shouldActivate = !discount.is_active
+    try {
+      await api.patch(`/seller/discounts/${discount.id}`, { isActive: shouldActivate })
+      await loadSellerData()
+      toastSuccess(
+        shouldActivate ? 'Promotion resumed' : 'Promotion paused',
+        `Voucher ${discount.code} is now ${shouldActivate ? 'active' : 'paused'}.`
+      )
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'We could not update this promotion.')
+    }
+  }
+
   const respondToReview = async review => {
     const response = reviewResponses[review.id]?.trim()
     if (!response) return
@@ -954,7 +1253,11 @@ export default function SellerDashboard() {
     }
   }
 
-  if (loading) return <PageLoader label="Loading seller dashboard" />
+  if (loading) {
+    return switchingFromBuyer
+      ? <SellerModeSwitchLoadingScreen />
+      : <PageLoader label="Loading seller dashboard" />
+  }
 
   if (application && application.status !== 'approved') {
     const applicationIsPending = application.status === 'pending'
@@ -997,12 +1300,13 @@ export default function SellerDashboard() {
     if (['cancelled', 'returned', 'refunded'].includes(String(order.status || '').toLowerCase())) return total
     return total + Number(order.subtotal || 0)
   }, 0)
-  const productQuery = `${dashboardSearch} ${productSearch}`.trim().toLowerCase()
+  const productQuery = productSearch.trim().toLowerCase()
   const productCounts = {
     all: products.length,
-    active: products.filter(product => product.isActive && Number(product.stock) > 0).length,
-    outOfStock: products.filter(product => product.isActive && Number(product.stock) <= 0).length,
-    draft: products.filter(product => !product.isActive).length
+    active: products.filter(product => !product.adminSuspended && product.isActive && Number(product.stock) > 0).length,
+    restricted: products.filter(product => product.adminSuspended).length,
+    outOfStock: products.filter(product => !product.adminSuspended && product.isActive && Number(product.stock) <= 0).length,
+    draft: products.filter(product => !product.adminSuspended && !product.isActive).length
   }
   const productCategories = [...new Set(products.map(product => product.category).filter(Boolean))]
   const displayedProducts = products.filter(product => {
@@ -1011,7 +1315,8 @@ export default function SellerDashboard() {
     const matchesCategory = productCategoryFilter === 'All categories' || product.category === productCategoryFilter
     const status = productStatus(product)
     const matchesStatus = productStatusFilter === 'all'
-      || (productStatusFilter === 'active' && product.isActive && status !== 'out-of-stock')
+      || (productStatusFilter === 'active' && product.isActive && !['out-of-stock', 'restricted'].includes(status))
+      || (productStatusFilter === 'restricted' && status === 'restricted')
       || (productStatusFilter === 'out-of-stock' && status === 'out-of-stock')
       || (productStatusFilter === 'draft' && status === 'draft')
     return matchesQuery && matchesCategory && matchesStatus
@@ -1019,6 +1324,47 @@ export default function SellerDashboard() {
   const productPageCount = Math.max(1, Math.ceil(displayedProducts.length / 6))
   const visibleProductPage = Math.min(productPage, productPageCount)
   const paginatedProducts = displayedProducts.slice((visibleProductPage - 1) * 6, visibleProductPage * 6)
+  const inventorySearchQuery = inventorySearch.trim().toLowerCase()
+  const inventoryAttentionProducts = products.filter(product =>
+    !product.adminSuspended && product.isActive && Number(product.stock) <= Number(product.criticalStockLevel ?? 5)
+  )
+  const inventoryLowStockCount = products.filter(product => productStatus(product) === 'critical').length
+  const inventoryOutOfStockCount = products.filter(product => productStatus(product) === 'out-of-stock').length
+  const filteredInventory = products.filter(product => {
+    const status = productStatus(product)
+    const matchesSearch = !inventorySearchQuery
+      || `${product.name || ''} ${product.sku || ''}`.toLowerCase().includes(inventorySearchQuery)
+    const matchesCategory = inventoryCategoryFilter === 'All categories' || product.category === inventoryCategoryFilter
+    const matchesStockStatus = inventoryStockFilter === 'all'
+      || (inventoryStockFilter === 'low' && status === 'critical')
+      || (inventoryStockFilter === 'out' && status === 'out-of-stock')
+    return matchesSearch && matchesCategory && matchesStockStatus
+  })
+  const inventoryPageCount = Math.max(1, Math.ceil(filteredInventory.length / 6))
+  const visibleInventoryPage = Math.min(inventoryPage, inventoryPageCount)
+  const paginatedInventory = filteredInventory.slice((visibleInventoryPage - 1) * 6, visibleInventoryPage * 6)
+  const exportInventory = () => {
+    const escapeCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const rows = [
+      ['Product', 'SKU', 'Category', 'Price', 'Available stock', 'Critical stock level', 'Status'],
+      ...filteredInventory.map(product => [
+        product.name,
+        product.sku,
+        product.category,
+        product.price,
+        product.isActive ? product.stock : '',
+        product.criticalStockLevel ?? 5,
+        productStatus(product).replace('-', ' ')
+      ])
+    ]
+    const content = `\uFEFF${rows.map(row => row.map(escapeCsv).join(',')).join('\r\n')}`
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `seller-inventory-${dashboardDateLabel}.csv`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
   const exportProducts = () => {
     const escapeCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`
     const rows = [
@@ -1064,13 +1410,148 @@ export default function SellerDashboard() {
   const currentOrderPage = Math.min(orderPage, orderPageCount)
   const visibleOrders = filteredOrders.slice((currentOrderPage - 1) * orderPageSize, currentOrderPage * orderPageSize)
   const selectedOrder = sellerOrders.find(order => order.id === selectedOrderId)
-  const activeSection = sections.find(([key]) => key === section)?.[1]
+  const averageReviewRating = reviews.length
+    ? reviews.reduce((total, review) => total + Number(review.rating || 0), 0) / reviews.length
+    : 0
+  const reviewResponseRate = reviews.length
+    ? Math.round((reviews.filter(review => review.sellerResponse?.trim()).length / reviews.length) * 100)
+    : 0
+  const ratingDistribution = [5, 4, 3, 2, 1].map(rating => ({
+    rating,
+    count: reviews.filter(review => Number(review.rating) === rating).length
+  }))
+  const filteredReviews = reviews
+    .filter(review => {
+      const hasResponse = Boolean(review.sellerResponse?.trim())
+      const matchesResponse = reviewFilter === 'all' ||
+        (reviewFilter === 'needsReply' ? !hasResponse : hasResponse)
+      const matchesRating = reviewRatingFilter === 'all' || Number(review.rating) === Number(reviewRatingFilter)
+      return matchesResponse && matchesRating
+    })
+    .sort((left, right) => {
+      if (reviewSort === 'highest') return Number(right.rating) - Number(left.rating)
+      if (reviewSort === 'lowest') return Number(left.rating) - Number(right.rating)
+      return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
+    })
+  const reviewPageSize = 2
+  const reviewPageCount = Math.max(1, Math.ceil(filteredReviews.length / reviewPageSize))
+  const currentReviewPage = Math.min(reviewPage, reviewPageCount)
+  const visibleReviews = filteredReviews.slice((currentReviewPage - 1) * reviewPageSize, currentReviewPage * reviewPageSize)
+  const reviewPageNumbers = [...new Set([1, currentReviewPage - 1, currentReviewPage, currentReviewPage + 1, reviewPageCount])]
+    .filter(page => page >= 1 && page <= reviewPageCount)
+    .sort((left, right) => left - right)
+  const reviewPaginationItems = reviewPageNumbers.flatMap((page, index) => {
+    const previousPage = reviewPageNumbers[index - 1]
+    return [
+      ...(previousPage && page - previousPage > 1 ? [{ type: 'ellipsis', key: `ellipsis-${previousPage}-${page}` }] : []),
+      { type: 'page', value: page }
+    ]
+  })
+  const promotionCounts = discounts.reduce((counts, discount) => {
+    const status = getPromotionStatus(discount)
+    if (status === 'active' || status === 'scheduled') counts[status] += 1
+    else counts.ended += 1
+    return counts
+  }, { active: 0, scheduled: 0, ended: 0 })
+  const visiblePromotions = discounts.filter(discount => {
+    const status = getPromotionStatus(discount)
+    return promotionTab === 'ended'
+      ? status === 'ended' || status === 'paused'
+      : status === promotionTab
+  })
+  const promotionCodes = new Set(discounts.map(discount => String(discount.code || '').toUpperCase()))
+  const voucherRedemptions = discounts.reduce((total, discount) => total + Number(discount.uses || 0), 0)
+  const salesFromOffers = sellerOrders.reduce((total, order) => {
+    const status = String(order.status || '').toLowerCase()
+    if (!promotionCodes.has(String(order.discountCode || '').toUpperCase()) ||
+        ['cancelled', 'returned', 'refunded'].includes(status)) return total
+    return total + Math.max(0, Number(order.subtotal || 0) - Number(order.discountAmount || 0))
+  }, 0)
   const lowStockProducts = products.filter(product =>
-    Number(product.stock) <= Number(product.criticalStockLevel ?? 5)
+    !product.adminSuspended && Number(product.stock) <= Number(product.criticalStockLevel ?? 5)
   )
   const pendingOrderCount = Number(dashboard?.metrics.pendingOrders || 0)
   const outstandingRequestCount = (orderRequests.cancellations?.length || 0) + (orderRequests.returns?.length || 0)
-  const noticeCount = pendingOrderCount + lowStockProducts.length + outstandingRequestCount
+  const notifications = [
+    ...sellerOrders
+      .filter(order => order.status === 'Order placed')
+      .map(order => ({
+        id: `order-${order.id}`,
+        category: 'Orders',
+        icon: Package,
+        title: `New order #${order.id} placed`,
+        description: `${order.items.reduce((quantity, item) => quantity + Number(item.quantity || 0), 0)} item${order.items.length === 1 ? '' : 's'} · ${order.customer?.fullName || order.buyer?.name || 'Buyer'}`,
+        at: order.placedAt,
+        actionLabel: 'View order',
+        action: () => {
+          setSelectedOrderId(order.id)
+          setSection('orders')
+        }
+      })),
+    ...lowStockProducts.map(product => ({
+      id: `inventory-${product.id}`,
+      category: 'Inventory',
+      icon: AlertTriangle,
+      title: `${Number(product.stock) <= 0 ? 'Out of stock' : 'Low stock'} alert: ${product.name}`,
+      description: `${product.stock} remaining (reorder threshold of ${product.criticalStockLevel ?? 5})`,
+      at: dashboard?.updatedAt || dashboardDate,
+      actionLabel: 'Restock item',
+      action: () => setSection('inventory')
+    })),
+    ...(orderRequests.cancellations || [])
+      .filter(item => item.status === 'pending')
+      .map(item => ({
+        id: `cancellation-${item.id}`,
+        category: 'Orders',
+        icon: ClipboardList,
+        title: `Cancellation request for order #${item.order?.id || ''}`,
+        description: `${item.buyer?.name || 'A buyer'} · ${item.reason}`,
+        at: item.createdAt,
+        actionLabel: 'Review request',
+        action: () => setSection('orderRequests')
+      })),
+    ...(orderRequests.returns || [])
+      .filter(item => ['pending', 'under_review'].includes(item.status))
+      .map(item => ({
+        id: `return-${item.id}`,
+        category: 'Orders',
+        icon: ClipboardList,
+        title: `Return request for order #${item.order?.id || ''}`,
+        description: `${item.buyer?.name || 'A buyer'} · ${item.reason}`,
+        at: item.createdAt,
+        actionLabel: 'Review request',
+        action: () => setSection('orderRequests')
+      })),
+    ...sellerConversations
+      .filter(conversation => Number(conversation.unreadCount) > 0 && conversation.latestMessage && !conversation.latestMessage.isMine)
+      .map(conversation => ({
+        id: `message-${conversation.id}-${conversation.latestMessage.id}`,
+        category: 'Messages',
+        icon: MessageCircle,
+        title: `New message from ${conversation.otherParticipantName || 'a buyer'}`,
+        description: conversation.latestMessage.body,
+        at: conversation.latestMessage.sentAt || conversation.lastMessageAt,
+        actionLabel: 'Reply',
+        action: () => setSection('messages')
+      })),
+    ...reviews.slice(0, 5).map(review => ({
+      id: `review-${review.id}`,
+      category: 'Orders',
+      icon: Star,
+      title: `New ${review.rating}-star review on ${review.product}`,
+      description: review.body || review.title || `Review from ${review.buyer}`,
+      at: review.createdAt,
+      actionLabel: 'View review',
+      action: () => setSection('feedback')
+    }))
+  ].sort((left, right) => new Date(right.at || 0).getTime() - new Date(left.at || 0).getTime())
+  const unreadNotificationCount = notifications.filter(item => !readNotificationIds.has(item.id)).length
+  const visibleNotifications = notifications.filter(item =>
+    notificationFilter === 'All'
+      || (notificationFilter === 'Unread' && !readNotificationIds.has(item.id))
+      || item.category === notificationFilter
+  )
+  const noticeCount = unreadNotificationCount
   const bestSeller = (dashboard?.metrics.bestSellingProducts || []).find(product => Number(product.sold) > 0)
   const bestSellerDetails = bestSeller && products.find(product => product.name === bestSeller.name)
   const maximumDailyRevenue = Math.max(...weeklySalesData.map(day => day.revenue), 0)
@@ -1111,40 +1592,145 @@ export default function SellerDashboard() {
     return order.paymentStatus === 'paid' ? 1 : 0
   }
 
+  const analyticsToday = new Date(dashboardDate)
+  analyticsToday.setHours(0, 0, 0, 0)
+  const analyticsStart = new Date(analyticsToday)
+  if (analyticsPeriod === 'Weekly') analyticsStart.setDate(analyticsToday.getDate() - 6)
+  if (analyticsPeriod === 'Monthly') analyticsStart.setDate(1)
+  const analyticsEnd = new Date(analyticsToday)
+  analyticsEnd.setDate(analyticsToday.getDate() + 1)
+  const analyticsOrders = sellerOrders.filter(order => {
+    const placedAt = new Date(order.placedAt)
+    return !Number.isNaN(placedAt.getTime()) && placedAt >= analyticsStart && placedAt < analyticsEnd
+  })
+  const analyticsSalesOrders = analyticsOrders.filter(order =>
+    !['cancelled', 'returned', 'refunded'].includes(String(order.status || '').toLowerCase())
+  )
+  const analyticsGrossSales = analyticsSalesOrders.reduce((total, order) => total + Number(order.subtotal || 0), 0)
+  const analyticsNetRevenue = analyticsSalesOrders.reduce((total, order) =>
+    total + Math.max(0, Number(order.subtotal || 0) - Number(order.discountAmount || 0)), 0
+  )
+  const analyticsOrderCount = analyticsOrders.length
+  const analyticsAverageOrderValue = analyticsSalesOrders.length
+    ? analyticsNetRevenue / analyticsSalesOrders.length
+    : 0
+  const analyticsCompletedCount = analyticsOrders.filter(order => order.status === 'Delivered').length
+  const analyticsCancelledCount = analyticsOrders.filter(order =>
+    ['Cancelled', 'Returned', 'Refunded'].includes(order.status)
+  ).length
+  const analyticsPendingCount = analyticsOrders.filter(order =>
+    !['Delivered', 'Cancelled', 'Returned', 'Refunded'].includes(order.status)
+  ).length
+  const analyticsProductsById = new Map()
+  analyticsSalesOrders.forEach(order => {
+    order.items.forEach(item => {
+      const key = item.id || item.name
+      const entry = analyticsProductsById.get(key) || {
+        name: item.name,
+        sold: 0,
+        revenue: 0
+      }
+      entry.sold += Number(item.quantity || 0)
+      entry.revenue += Number(item.price || 0) * Number(item.quantity || 0)
+      analyticsProductsById.set(key, entry)
+    })
+  })
+  const analyticsBestSellers = [...analyticsProductsById.values()]
+    .sort((left, right) => right.sold - left.sold || right.revenue - left.revenue)
+    .slice(0, 5)
+  const analyticsChartBuckets = []
+  if (analyticsPeriod === 'Daily') {
+    for (let hour = 0; hour < 24; hour += 2) {
+      const start = new Date(analyticsToday)
+      start.setHours(hour)
+      const end = new Date(start)
+      end.setHours(hour + 2)
+      analyticsChartBuckets.push({
+        label: start.toLocaleTimeString('en-PH', { hour: 'numeric' }).replace(' ', ''),
+        start,
+        end
+      })
+    }
+  } else if (analyticsPeriod === 'Weekly') {
+    for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
+      const start = new Date(analyticsStart)
+      start.setDate(analyticsStart.getDate() + dayOffset)
+      const end = new Date(start)
+      end.setDate(start.getDate() + 1)
+      analyticsChartBuckets.push({
+        label: start.toLocaleDateString('en-PH', { weekday: 'short' }),
+        start,
+        end
+      })
+    }
+  } else {
+    for (let day = 1; day <= analyticsToday.getDate(); day += 2) {
+      const start = new Date(analyticsToday.getFullYear(), analyticsToday.getMonth(), day)
+      const end = new Date(analyticsToday.getFullYear(), analyticsToday.getMonth(), Math.min(day + 2, analyticsToday.getDate() + 1))
+      analyticsChartBuckets.push({ label: String(day), start, end })
+    }
+  }
+  const analyticsChartData = analyticsChartBuckets.map(bucket => ({
+    ...bucket,
+    revenue: analyticsSalesOrders.reduce((total, order) => {
+      const placedAt = new Date(order.placedAt)
+      return placedAt >= bucket.start && placedAt < bucket.end
+        ? total + Math.max(0, Number(order.subtotal || 0) - Number(order.discountAmount || 0))
+        : total
+    }, 0)
+  }))
+  const analyticsChartMax = Math.max(...analyticsChartData.map(bucket => bucket.revenue), 1)
+
   const getOrderStatusClass = status => {
     const normalizedStatus = String(status || '').toLowerCase()
     if (['delivered', 'completed'].includes(normalizedStatus)) return 'is-complete'
     if (['cancelled', 'returned', 'refunded'].includes(normalizedStatus)) return 'is-cancelled'
     return 'is-pending'
   }
+  const currentSectionLabel = sections.find(([key]) => key === section)?.[1] || 'Dashboard'
 
   return (
     <main className="seller-dashboard-page">
       <header className="seller-dashboard-topbar">
-        <Link to="/buyer" className="seller-topbar-brand">
-          <img className="buyer-brand-image" src="/images/tuklas_navy.png" alt="Tuklas" />
-        </Link>
-        <form className="seller-topbar-search" onSubmit={handleDashboardSearch}>
-          <Search size={17} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search products, orders, or buyers"
-            placeholder="Search products, orders, or buyers"
-            value={dashboardSearch}
-            onChange={event => setDashboardSearch(event.target.value)}
-          />
-        </form>
+        <div className="seller-topbar-start">
+          {isCompactNavigation && (
+            <button
+              type="button"
+              className="seller-menu-toggle"
+              aria-label={`${isSidebarOpen ? 'Close' : 'Open'} seller navigation. Current section: ${currentSectionLabel}`}
+              aria-expanded={isSidebarOpen}
+              aria-controls="seller-dashboard-sidebar"
+              onClick={() => setIsSidebarOpen(open => !open)}
+            >
+              {isSidebarOpen
+                ? <X size={19} aria-hidden="true" />
+                : <Menu size={19} aria-hidden="true" />}
+              <span className="seller-menu-indicator" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="seller-topbar-brand"
+            aria-label="Switch to buyer home"
+            onClick={() => setPendingConfirmation({ type: 'switch-buyer' })}
+          >
+            <img className="buyer-brand-image" src="/images/tuklas_navy.png" alt="Tuklas" />
+          </button>
+        </div>
         <div className="seller-topbar-actions">
           <button
             type="button"
             className="seller-notification-button"
             aria-label={`${noticeCount} seller notifications`}
-            onClick={() => setSection(outstandingRequestCount ? 'orderRequests' : 'orders')}
+            onClick={() => {
+              setNotificationFilter('All')
+              setSection('notifications')
+            }}
           >
             <Bell size={20} />
             <span>{noticeCount}</span>
           </button>
-          <button type="button" className="seller-topbar-profile" onClick={() => setSection('settings')}>
+          <div className="seller-topbar-profile">
             <span className="seller-profile-avatar">
               {shopForm?.logoUrl
                 ? <img src={shopForm.logoUrl} alt="" />
@@ -1154,80 +1740,197 @@ export default function SellerDashboard() {
               <strong>{dashboard?.shop?.name || 'Your shop'}</strong>
               <small>{accountUser?.name || 'Verified Store'}</small>
             </span>
-            <ChevronDown size={16} />
-          </button>
+          </div>
         </div>
       </header>
 
-      <div className="seller-dashboard-layout">
-        <aside className="seller-sidebar">
-          <span className="seller-sidebar-heading">MANAGE YOUR STORE</span>
+      <div className={`seller-dashboard-layout${isSidebarOpen ? ' has-open-sidebar' : ' is-sidebar-closed'}`}>
+        {isCompactNavigation && isSidebarOpen && (
+          <button
+            type="button"
+            className="seller-sidebar-backdrop"
+            aria-label="Close seller navigation"
+            onClick={() => setIsSidebarOpen(false)}
+          />
+        )}
+        <aside
+          id="seller-dashboard-sidebar"
+          className={`seller-sidebar${isSidebarOpen ? ' is-open' : ''}`}
+          aria-hidden={isCompactNavigation && !isSidebarOpen}
+          inert={isCompactNavigation && !isSidebarOpen}
+        >
+          <div className="seller-sidebar-mobile-header">
+            {isCompactNavigation && (
+              <div className="seller-sidebar-mobile-account">
+                <span className="seller-profile-avatar">
+                  {shopForm?.logoUrl
+                    ? <img src={shopForm.logoUrl} alt="" />
+                    : (dashboard?.shop?.name || 'S').slice(0, 1).toUpperCase()}
+                </span>
+                <span className="seller-profile-copy">
+                  <strong>{dashboard?.shop?.name || 'Your shop'}</strong>
+                  <small>{accountUser?.name || 'Verified Store'}</small>
+                </span>
+              </div>
+            )}
+            {isCompactNavigation && (
+              <button
+                type="button"
+                className="seller-sidebar-close"
+                aria-label="Close seller navigation"
+                onClick={() => setIsSidebarOpen(false)}
+              >
+                <X size={19} aria-hidden="true" />
+              </button>
+            )}
+          </div>
           <nav aria-label="Seller dashboard">
             {sections.map(([key, label, Icon]) => (
-              <button key={key} className={section === key ? 'active' : ''} onClick={() => {
-                setSection(key)
-                clearFeedback()
-              }}>
-                <Icon size={17} /> <span>{label}</span>
-                {key === 'orders' && pendingOrderCount > 0 && <small>{pendingOrderCount}</small>}
+              <button
+                key={key}
+                type="button"
+                className={section === key ? 'active' : ''}
+                aria-current={section === key ? 'page' : undefined}
+                aria-label={label}
+                title={label}
+                onClick={() => {
+                  setSection(key)
+                  clearFeedback()
+                  if (isCompactNavigation) setIsSidebarOpen(false)
+                }}
+              >
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span>
+                {key === 'orders' && pendingOrderCount > 0 && <small aria-label={`${pendingOrderCount} pending orders`}>{pendingOrderCount}</small>}
               </button>
             ))}
           </nav>
           <div className="seller-sidebar-bottom">
-            <Link to="/buyer"><Store size={17} /><span>Switch to Buyer</span></Link>
-            <button type="button" onClick={handleLogout}><LogOut size={17} /><span>Log out</span></button>
+            <button type="button" aria-label="Switch to Buyer" title="Switch to Buyer" onClick={() => setPendingConfirmation({ type: 'switch-buyer' })}><Store size={17} /><span>Switch to Buyer</span></button>
+            <button type="button" aria-label="Log out" title="Log out" onClick={() => setPendingConfirmation({ type: 'logout' })}><LogOut size={17} /><span>Log out</span></button>
           </div>
         </aside>
+        {!isCompactNavigation && (
+          <button
+            type="button"
+            className="seller-sidebar-edge-toggle"
+            aria-label={`${isSidebarOpen ? 'Collapse' : 'Expand'} seller sidebar`}
+            aria-expanded={isSidebarOpen}
+            aria-controls="seller-dashboard-sidebar"
+            onClick={() => setIsSidebarOpen(open => !open)}
+          >
+            {isSidebarOpen
+              ? <ChevronLeft size={16} aria-hidden="true" />
+              : <ChevronRight size={16} aria-hidden="true" />}
+          </button>
+        )}
 
         <section className="seller-dashboard-content">
-          <div className="seller-content-title">
-            <div>
-              <h2>{section === 'overview'
-                ? 'Your store at a glance'
-                : section === 'orders' && selectedOrder
-                  ? `Order #${selectedOrder.id}`
-                : section === 'products' && showProductForm
-                  ? editingProduct ? 'Edit Product' : 'Add New Product'
-                  : activeSection}</h2>
-              {section === 'overview' && <p>Track sales, fulfill orders, and grow your local business.</p>}
-              {section === 'orders' && <p>{selectedOrder
-                ? 'Review customer details and prepare this order for shipping.'
-                : 'Keep every order moving, from checkout to doorstep.'}</p>}
-              {section === 'products' && !showProductForm && <p>Manage your listings, pricing, and product availability.</p>}
-              {section === 'products' && showProductForm && (
-                <p>{editingProduct
-                  ? 'Update product information, images, and availability.'
-                  : 'Share your next local find with the TUKLAS community.'}</p>
+          {['orders', 'products'].includes(section) && (
+            <div className="seller-content-title seller-content-actions">
+              {section === 'products' && (
+                showProductForm
+                  ? <button type="button" className="seller-secondary-button" disabled={saving} onClick={requestCloseProductForm}>Back to products</button>
+                  : <button type="button" className="seller-primary-button" onClick={() => {
+                      setEditingProduct(null)
+                      setProductForm(emptyProduct)
+                      setProductFormDirty(false)
+                      setProductImageFiles([])
+                      setProducerImageFiles([])
+                      setVideoFile(null)
+                      setExistingImages([])
+                      setExistingProducerImages([])
+                      setExistingVideoUrl('')
+                      setProductSaveResult(null)
+                      setPublishReviewOpen(false)
+                      setMediaWarning('')
+                      clearFeedback()
+                      setShowProductForm(true)
+                    }}><Plus size={14} /> Add New Product</button>
+              )}
+              {section === 'orders' && (
+                selectedOrder
+                  ? <button type="button" className="seller-secondary-button" onClick={() => setSelectedOrderId(null)}>Back to orders</button>
+                  : <button type="button" className="seller-secondary-button seller-orders-export" onClick={exportOrders}><Download size={14} /> Export orders</button>
               )}
             </div>
-            {section === 'products' && (
-              showProductForm
-                ? <button type="button" className="seller-secondary-button" disabled={saving} onClick={() => setShowProductForm(false)}>Back to products</button>
-                : <button type="button" className="seller-primary-button" onClick={() => {
-                    setEditingProduct(null)
-                    setProductForm(emptyProduct)
-                    setProductImageFiles([])
-                    setProducerImageFiles([])
-                    setVideoFile(null)
-                    setExistingImages([])
-                    setExistingProducerImages([])
-                    setExistingVideoUrl('')
-                    setProductSaveResult(null)
-                    setPublishReviewOpen(false)
-                    setMediaWarning('')
-                    clearFeedback()
-                    setShowProductForm(true)
-                  }}><Plus size={14} /> Add New Product</button>
-            )}
-            {section === 'orders' && (
-              selectedOrder
-                ? <button type="button" className="seller-secondary-button" onClick={() => setSelectedOrderId(null)}>Back to orders</button>
-                : <button type="button" className="seller-secondary-button seller-orders-export" onClick={exportOrders}><Download size={14} /> Export orders</button>
-            )}
-          </div>
+          )}
 
           {error && <Alert type="error">{error}</Alert>}
           {ordersRefreshError && <Alert type="error">{ordersRefreshError}</Alert>}
+
+          {section === 'notifications' && (
+            <section className="seller-notifications-panel">
+              <header className="seller-notifications-header">
+                <div className="seller-notification-tabs" role="tablist" aria-label="Filter notifications">
+                  {['All', 'Unread', 'Orders', 'Inventory', 'Messages'].map(filter => {
+                    const count = filter === 'Unread'
+                      ? unreadNotificationCount
+                      : filter === 'All'
+                        ? notifications.length
+                        : notifications.filter(item => item.category === filter).length
+                    return (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={notificationFilter === filter}
+                        className={notificationFilter === filter ? 'active' : ''}
+                        key={filter}
+                        onClick={() => setNotificationFilter(filter)}
+                      >
+                        {filter}{filter === 'All' || filter === 'Unread' ? ` (${count})` : ''}
+                      </button>
+                    )
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="seller-mark-notifications-read"
+                  disabled={!unreadNotificationCount}
+                  onClick={() => setReadNotificationIds(current => new Set([
+                    ...current,
+                    ...notifications.map(item => item.id)
+                  ]))}
+                >
+                  <CheckCheck size={14} aria-hidden="true" /> Mark all as read
+                </button>
+              </header>
+              {visibleNotifications.length ? (
+                <div className="seller-notifications-list">
+                  {visibleNotifications.map(item => {
+                    const Icon = item.icon
+                    const isUnread = !readNotificationIds.has(item.id)
+                    return (
+                      <article className={`seller-notification-row${isUnread ? ' is-unread' : ''}`} key={item.id}>
+                        <span className={`seller-notification-icon is-${item.category.toLowerCase()}`}>
+                          <Icon size={15} aria-hidden="true" />
+                        </span>
+                        <div className="seller-notification-copy">
+                          <strong>{item.title}</strong>
+                          <p>{item.description}</p>
+                          <small>{formatNotificationTime(item.at)}</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="seller-notification-action"
+                          onClick={() => {
+                            setReadNotificationIds(current => new Set([...current, item.id]))
+                            item.action()
+                          }}
+                        >
+                          {item.actionLabel} <span aria-hidden="true">→</span>
+                        </button>
+                      </article>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="seller-notifications-empty">
+                  {notifications.length ? 'You’re all caught up in this category.' : 'Your seller notifications will appear here.'}
+                </p>
+              )}
+            </section>
+          )}
 
           {section === 'overview' && (
             <>
@@ -1351,6 +2054,8 @@ export default function SellerDashboard() {
                 ref={productEditorFormRef}
                 className={`seller-product-editor-form${editingProduct ? ' is-editing' : ''}`}
                 onSubmit={saveProduct}
+                onChange={() => setProductFormDirty(true)}
+                onClick={() => setProductFormDirty(true)}
               >
                 <div className="seller-product-editor-main">
                   <section className="seller-panel seller-product-editor-card">
@@ -1574,6 +2279,7 @@ export default function SellerDashboard() {
                   {[
                     ['all', `All products (${productCounts.all})`],
                     ['active', `Active (${productCounts.active})`],
+                    ['restricted', `Restricted (${productCounts.restricted})`],
                     ['out-of-stock', `Out of Stock (${productCounts.outOfStock})`],
                     ['draft', `Draft (${productCounts.draft})`]
                   ].map(([filter, label]) => (
@@ -1625,6 +2331,7 @@ export default function SellerDashboard() {
                     }}>
                       <option value="all">All statuses</option>
                       <option value="active">Active</option>
+                      <option value="restricted">Restricted</option>
                       <option value="out-of-stock">Out of Stock</option>
                       <option value="draft">Draft</option>
                     </select>
@@ -1643,13 +2350,23 @@ export default function SellerDashboard() {
                           const status = productStatus(product)
                           const statusLabel = status === 'out-of-stock'
                             ? 'Out of stock'
-                            : status === 'critical' ? 'Critical' : status === 'draft' ? 'Draft' : 'Active'
+                            : status === 'critical'
+                              ? 'Critical'
+                              : status === 'draft' ? 'Draft' : status === 'restricted' ? 'Restricted' : 'Active'
                           return (
                             <tr key={product.id}>
                               <td>
                                 <div className="seller-products-product-cell">
                                   <img src={product.imageUrl || '/images/handwoven-basket.svg'} alt="" />
-                                  <span><strong>{product.name}</strong><small>{product.subcategory || product.category}</small></span>
+                                  <span>
+                                    <strong>{product.name}</strong>
+                                    <small>{product.subcategory || product.category}</small>
+                                    {product.adminSuspended && product.moderationReason && (
+                                      <small className="seller-product-admin-note">
+                                        Admin restriction: {product.moderationReason}
+                                      </small>
+                                    )}
+                                  </span>
                                 </div>
                               </td>
                               <td>{product.sku || '—'}</td>
@@ -1692,28 +2409,148 @@ export default function SellerDashboard() {
           )}
 
           {section === 'inventory' && (
-            <div className="seller-panel">
-              <h3>Inventory</h3>
-              {products.length ? (
-                <div className="seller-inventory-list">{products.map(product => (
-                  <div className="seller-inventory-row" key={product.id}>
-                    <div><strong>{product.name}</strong><span>{product.isActive ? 'Active listing' : 'Hidden listing'}</span></div>
-                    <label>Stock<input type="number" min="0" value={product.stock} disabled={product.variationCombinations?.length > 0} onChange={event => setDashboard(current => ({
-                      ...current,
-                      products: current.products.map(item => item.id === product.id ? { ...item, stock: Number(event.target.value) } : item)
-                    }))} onBlur={async event => {
-                      try {
-                        await api.patch(`/seller/products/${product.id}`, { ...product, stock: Number(event.target.value), imageUrl: product.imageUrl || '' })
-                        await loadSellerData()
-                        toastSuccess('Inventory updated', `${product.name} stock was updated.`)
-                      } catch (requestError) {
-                        setError(requestError.response?.data?.message || 'Could not update inventory.')
-                      }
-                    }} />{product.variationCombinations?.length > 0 && <small>Edit variation combinations to adjust stock by option.</small>}</label>
+            <section className="seller-panel seller-inventory-panel">
+              {inventoryAttentionProducts.length > 0 && (
+                <div className="seller-inventory-alert">
+                  <div>
+                    <strong>{inventoryAttentionProducts.length} product{inventoryAttentionProducts.length === 1 ? '' : 's'} need{inventoryAttentionProducts.length === 1 ? 's' : ''} your attention</strong>
+                    <span>
+                      {inventoryAttentionProducts.slice(0, 3).map(product => `${product.name} ${Number(product.stock) <= 0 ? 'is out of stock' : `has ${product.stock} left`}`).join(' · ')}
+                      {inventoryAttentionProducts.length > 3 ? ` · +${inventoryAttentionProducts.length - 3} more` : ''}
+                    </span>
                   </div>
-                ))}</div>
-              ) : <p className="seller-empty">Add products before managing stock.</p>}
-            </div>
+                  <button type="button" onClick={() => {
+                    setInventoryStockFilter('low')
+                    setInventoryPage(1)
+                  }}>Restock now <span aria-hidden="true">→</span></button>
+                </div>
+              )}
+              <div className="seller-inventory-tabs" role="tablist" aria-label="Filter inventory by stock level">
+                {[
+                  ['all', `All inventory (${products.length})`],
+                  ['low', `Low stock (${inventoryLowStockCount})`],
+                  ['out', `Out of stock (${inventoryOutOfStockCount})`]
+                ].map(([filter, label]) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inventoryStockFilter === filter}
+                    className={inventoryStockFilter === filter ? 'active' : ''}
+                    key={filter}
+                    onClick={() => {
+                      setInventoryStockFilter(filter)
+                      setInventoryPage(1)
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="seller-inventory-toolbar">
+                <label className="seller-inventory-search">
+                  <Search size={13} aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label="Search inventory by product name or SKU"
+                    placeholder="Search by product name or SKU"
+                    value={inventorySearch}
+                    onChange={event => {
+                      setInventorySearch(event.target.value)
+                      setInventoryPage(1)
+                    }}
+                  />
+                </label>
+                <label className="seller-inventory-select">
+                  <span className="seller-visually-hidden">Filter inventory by category</span>
+                  <select value={inventoryCategoryFilter} onChange={event => {
+                    setInventoryCategoryFilter(event.target.value)
+                    setInventoryPage(1)
+                  }}>
+                    <option>All categories</option>
+                    {productCategories.map(category => <option key={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label className="seller-inventory-select">
+                  <span className="seller-visually-hidden">Filter inventory by stock status</span>
+                  <select value={inventoryStockFilter} onChange={event => {
+                    setInventoryStockFilter(event.target.value)
+                    setInventoryPage(1)
+                  }}>
+                    <option value="all">All stock statuses</option>
+                    <option value="low">Low stock</option>
+                    <option value="out">Out of stock</option>
+                  </select>
+                </label>
+                <button type="button" className="seller-inventory-export" onClick={exportInventory}>Export CSV ↓</button>
+              </div>
+              {paginatedInventory.length ? (
+                <div className="seller-inventory-table-wrap">
+                  <table className="seller-inventory-table">
+                    <thead>
+                      <tr><th>Product</th><th>SKU</th><th>Price</th><th>Available</th><th>Status</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                      {paginatedInventory.map(product => {
+                        const status = productStatus(product)
+                        const statusLabel = status === 'active'
+                          ? 'In stock'
+                          : status === 'critical'
+                            ? 'Critical stock'
+                            : status === 'out-of-stock'
+                              ? 'Out of stock'
+                              : 'Draft'
+                        const hasVariations = product.variationCombinations?.length > 0
+                        return (
+                          <tr key={product.id}>
+                            <td>
+                              <div className="seller-inventory-product">
+                                <img src={product.imageUrl || '/images/handwoven-basket.svg'} alt="" />
+                                <span><strong>{product.name}</strong><small>{product.details?.weight ? `${product.details.weight}${product.details.weightUnit || 'kg'} · ` : ''}{product.subcategory || product.category}</small></span>
+                              </div>
+                            </td>
+                            <td>{product.sku || '—'}</td>
+                            <td>{formatPeso(product.price)}</td>
+                            <td className={status === 'critical' ? 'is-critical' : status === 'out-of-stock' ? 'is-out' : ''}>{product.isActive ? product.stock : '—'}</td>
+                            <td><span className={`seller-products-status ${status}`}>{statusLabel}</span></td>
+                            <td>
+                              <button
+                                type="button"
+                                className="seller-inventory-adjust"
+                                onClick={() => {
+                                  if (hasVariations) {
+                                    editProduct(product)
+                                    return
+                                  }
+                                  setInventoryAdjustmentProduct(product)
+                                  setInventoryRestockQuantity('1')
+                                  setInventoryBatchNote('')
+                                }}
+                              >
+                                {hasVariations ? 'Adjust variants' : 'Adjust stock'}
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="seller-inventory-empty">
+                  {products.length ? 'No inventory items match the selected filters.' : 'Add products to start managing inventory.'}
+                </p>
+              )}
+              <footer className="seller-inventory-pagination">
+                <span>Showing {filteredInventory.length ? (visibleInventoryPage - 1) * 6 + 1 : 0}–{Math.min(visibleInventoryPage * 6, filteredInventory.length)} of {filteredInventory.length} products</span>
+                <nav aria-label="Inventory pages">
+                  <button type="button" aria-label="Previous inventory page" disabled={visibleInventoryPage <= 1} onClick={() => setInventoryPage(page => Math.max(1, page - 1))}><ChevronLeft size={13} /></button>
+                  {Array.from({ length: inventoryPageCount }, (_, index) => index + 1).map(page => (
+                    <button type="button" aria-current={page === visibleInventoryPage ? 'page' : undefined} className={page === visibleInventoryPage ? 'active' : ''} key={page} onClick={() => setInventoryPage(page)}>{page}</button>
+                  ))}
+                  <button type="button" aria-label="Next inventory page" disabled={visibleInventoryPage >= inventoryPageCount} onClick={() => setInventoryPage(page => Math.min(inventoryPageCount, page + 1))}><ChevronRight size={13} /></button>
+                </nav>
+              </footer>
+            </section>
           )}
 
           {section === 'orders' && (
@@ -1949,7 +2786,15 @@ export default function SellerDashboard() {
           )}
 
           {section === 'messages' && (
-            <ConversationInbox mode="seller" />
+            <ConversationInbox
+              mode="seller"
+              orders={sellerOrders}
+              onViewBuyerOrders={buyerName => {
+                setOrderSearchQuery(buyerName || '')
+                setOrderPage(1)
+                setSection('orders')
+              }}
+            />
           )}
 
           {section === 'orderRequests' && (
@@ -1997,46 +2842,295 @@ export default function SellerDashboard() {
           )}
 
           {section === 'discounts' && (
-            <div className="seller-panel">
-              <h3>Create a discount code</h3>
-              <p className="seller-panel-intro">Codes apply to eligible items from this shop. Choose a percentage, fixed amount, or minimum-spend promotion.</p>
+            <div className="seller-promotions-page">
               {!promotionEligible && <p className="seller-alert" role="status">Promotions are available only to sellers whose pickup address is in Sta. Maria, Bulacan. Update your pickup city and province in Shop Settings to become eligible.</p>}
-              <form className="seller-form-grid seller-discount-form" onSubmit={saveDiscount}>
-                <label>Promotion name<input required maxLength={120} value={discountForm.name} onChange={event => setDiscountForm(current => ({ ...current, name: event.target.value }))} placeholder="e.g. Weekend Farm Savings" /></label>
-                <label>Code<input required maxLength={40} pattern="[A-Za-z0-9_-]+" value={discountForm.code} onChange={event => setDiscountForm(current => ({ ...current, code: event.target.value.toUpperCase() }))} /></label>
-                <label>Promotion type<select value={discountForm.type} onChange={event => setDiscountForm(current => ({ ...current, type: event.target.value, value: '', minimumSpend: '' }))}>
-                  <option value="percentage">Percentage discount</option>
-                  <option value="fixed_amount">Fixed amount discount</option>
-                  <option value="minimum_spend">Discount by minimum spend</option>
-                </select></label>
-                <label>{discountForm.type === 'percentage' ? 'Discount (%)' : 'Discount amount (₱)'}<input type="number" min="0.01" max={discountForm.type === 'percentage' ? '90' : '99999999.99'} step="0.01" required value={discountForm.value} onChange={event => setDiscountForm(current => ({ ...current, value: event.target.value }))} /></label>
-                {discountForm.type === 'minimum_spend' && <label>Minimum spend (₱)<input type="number" min="0.01" max="99999999.99" step="0.01" required value={discountForm.minimumSpend} onChange={event => setDiscountForm(current => ({ ...current, minimumSpend: event.target.value }))} /></label>}
-                <label>Usage limit (optional)<input type="number" min="1" value={discountForm.maxUses} onChange={event => setDiscountForm(current => ({ ...current, maxUses: event.target.value }))} /></label>
-                <label>Starts at (optional)<input type="datetime-local" value={discountForm.startsAt} onChange={event => setDiscountForm(current => ({ ...current, startsAt: event.target.value }))} /></label>
-                <label>Ends at (optional)<input type="datetime-local" value={discountForm.endsAt} onChange={event => setDiscountForm(current => ({ ...current, endsAt: event.target.value }))} /></label>
-                <button className="seller-primary-button" type="submit" disabled={!promotionEligible}>Create code</button>
-              </form>
-              {discounts.length ? discounts.map(discount => (
-                <article className="seller-order-row" key={discount.id}>
-                  <div><strong>{discount.name || discount.code} · {discount.code} · {discountLabel(discount)}</strong><span>{discount.uses} used{discount.max_uses ? ` / ${discount.max_uses}` : ''} · {discount.starts_at ? `Starts ${new Date(discount.starts_at).toLocaleString()}` : 'Available now'}{discount.ends_at ? ` · Ends ${new Date(discount.ends_at).toLocaleString()}` : ''}</span></div>
-                  <button className="seller-danger-button" onClick={() => deleteDiscount(discount)}>Delete</button>
-                </article>
-              )) : <p className="seller-empty">You have not created discount codes.</p>}
+              <div className="seller-promotion-metrics">
+                <article><span>Active promotions</span><strong>{promotionCounts.active}</strong></article>
+                <article><span>Voucher redemptions</span><strong>{voucherRedemptions}</strong></article>
+                <article><span>Sales from offers</span><strong>{formatPeso(salesFromOffers)}</strong></article>
+              </div>
+
+              <div className="seller-promotions-layout">
+                <section className="seller-promotions-list">
+                  <h3>Your promotions</h3>
+                  <div className="seller-promotion-tabs" role="group" aria-label="Filter promotions">
+                    {[
+                      { key: 'active', label: `Active (${promotionCounts.active})` },
+                      { key: 'scheduled', label: `Scheduled (${promotionCounts.scheduled})` },
+                      { key: 'ended', label: `Ended (${promotionCounts.ended})` }
+                    ].map(tab => (
+                      <button
+                        type="button"
+                        key={tab.key}
+                        className={promotionTab === tab.key ? 'active' : ''}
+                        aria-pressed={promotionTab === tab.key}
+                        onClick={() => setPromotionTab(tab.key)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  {visiblePromotions.length ? (
+                    <div className="seller-promotion-cards">
+                      {visiblePromotions.map(discount => {
+                        const status = getPromotionStatus(discount)
+                        const startLabel = discount.starts_at
+                          ? new Date(discount.starts_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : 'Available now'
+                        const endLabel = discount.ends_at
+                          ? new Date(discount.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : 'No end date'
+                        return (
+                          <article className="seller-promotion-card" key={discount.id}>
+                            <div className="seller-promotion-card-main">
+                              <div className="seller-promotion-card-title">
+                                <strong>{discount.code}</strong>
+                                <span className={`seller-promotion-status is-${status}`}>{status}</span>
+                              </div>
+                              <p>{discountLabel(discount)}</p>
+                              <small>{startLabel} – {endLabel} · {discount.uses || 0}{discount.max_uses ? ` / ${discount.max_uses}` : ''} used</small>
+                            </div>
+                            <div className="seller-promotion-actions">
+                              <button type="button" onClick={() => openDiscountEditor(discount)}>Edit</button>
+                              {(status === 'active' || status === 'scheduled' || status === 'paused') && (
+                                <button type="button" onClick={() => toggleDiscountActive(discount)}>
+                                  {status === 'active' ? 'Pause' : status === 'scheduled' ? 'Cancel' : 'Resume'}
+                                </button>
+                              )}
+                              {status === 'ended' && <button type="button" onClick={() => deleteDiscount(discount)}>Delete</button>}
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <p className="seller-promotion-empty">
+                      {discounts.length ? 'There are no promotions in this category.' : 'You have not created any promotions yet.'}
+                    </p>
+                  )}
+                </section>
+
+                <aside className="seller-promotion-create-panel">
+                  <h3>Create promotion</h3>
+                  <p>Give buyers another reason to shop local.</p>
+                  <form onSubmit={saveDiscount}>
+                    <label>
+                      Voucher code <span>*</span>
+                      <input
+                        required
+                        maxLength={40}
+                        pattern="[A-Za-z0-9_-]+"
+                        value={discountForm.code}
+                        onChange={event => setDiscountForm(current => ({ ...current, code: event.target.value.toUpperCase() }))}
+                        placeholder="e.g. SHOPLOCAL"
+                      />
+                    </label>
+                    <label>
+                      Discount type <span>*</span>
+                      <select value={discountForm.type} onChange={event => setDiscountForm(current => ({ ...current, type: event.target.value, value: '', minimumSpend: '' }))}>
+                        <option value="percentage">Percentage (%)</option>
+                        <option value="fixed_amount">Fixed amount (₱)</option>
+                        <option value="minimum_spend">Minimum spend discount</option>
+                      </select>
+                    </label>
+                    <label>
+                      {discountForm.type === 'percentage' ? 'Discount value (%)' : 'Discount value (₱)'} <span>*</span>
+                      <input
+                        type="number"
+                        min="0.01"
+                        max={discountForm.type === 'percentage' ? '90' : '99999999.99'}
+                        step="0.01"
+                        required
+                        value={discountForm.value}
+                        onChange={event => setDiscountForm(current => ({ ...current, value: event.target.value }))}
+                      />
+                    </label>
+                    <small className="seller-promotion-hint">
+                      {discountForm.type === 'percentage' ? 'Choose a discount percentage up to 90%.' : 'This discount cannot exceed the order subtotal.'}
+                    </small>
+                    <label>
+                      Minimum spend (₱){discountForm.type === 'minimum_spend' && <span>*</span>}
+                      <input
+                        type="number"
+                        min="0.01"
+                        max="99999999.99"
+                        step="0.01"
+                        required={discountForm.type === 'minimum_spend'}
+                        value={discountForm.minimumSpend}
+                        onChange={event => setDiscountForm(current => ({ ...current, minimumSpend: event.target.value }))}
+                        placeholder="Optional"
+                      />
+                    </label>
+                    <div className="seller-promotion-date-fields">
+                      <label>
+                        Starts at
+                        <input type="datetime-local" value={discountForm.startsAt} onChange={event => setDiscountForm(current => ({ ...current, startsAt: event.target.value }))} />
+                      </label>
+                      <label>
+                        Valid until
+                        <input type="datetime-local" value={discountForm.endsAt} onChange={event => setDiscountForm(current => ({ ...current, endsAt: event.target.value }))} />
+                      </label>
+                    </div>
+                    <small className="seller-promotion-hint">Times follow Philippine Standard Time.</small>
+                    <label>
+                      Redemption limit
+                      <input type="number" min="1" max="1000000" value={discountForm.maxUses} onChange={event => setDiscountForm(current => ({ ...current, maxUses: event.target.value }))} placeholder="Unlimited" />
+                    </label>
+                    <small className="seller-promotion-hint">Leave blank for unlimited redemptions.</small>
+                    <button className="seller-primary-button" type="submit" disabled={!promotionEligible}>Create promotion</button>
+                  </form>
+                </aside>
+              </div>
             </div>
           )}
 
           {section === 'feedback' && (
-            <div className="seller-panel">
-              <h3>Customer reviews and feedback</h3>
-              {reviews.length ? reviews.map(review => (
-                <article className="seller-review-card" key={review.id}>
-                  <div><strong>{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)} · {review.product}</strong><span>{review.buyer} · {new Date(review.createdAt).toLocaleDateString()}</span></div>
-                  {review.title && <h4>{review.title}</h4>}
-                  <p>{review.body}</p>
-                  {review.sellerResponse && <p className="seller-review-response"><strong>Your response:</strong> {review.sellerResponse}</p>}
-                  {!review.sellerResponse && <div className="seller-review-reply"><textarea aria-label={`Reply to review by ${review.buyer}`} value={reviewResponses[review.id] || ''} onChange={event => setReviewResponses(current => ({ ...current, [review.id]: event.target.value }))} maxLength={2000} placeholder="Write a public reply" /><button className="seller-primary-button" onClick={() => respondToReview(review)}>Reply</button></div>}
-                </article>
-              )) : <p className="seller-empty">Customer reviews will appear after a delivered order is rated.</p>}
+            <div className="seller-review-page">
+              <section className="seller-review-summary">
+                <div className="seller-review-score">
+                  <strong>{averageReviewRating.toFixed(1)}</strong>
+                  <span className="seller-review-stars" aria-label={`${averageReviewRating.toFixed(1)} out of 5 stars`}>
+                    {'★'.repeat(Math.round(averageReviewRating))}{'☆'.repeat(5 - Math.round(averageReviewRating))}
+                  </span>
+                  <small>Based on {reviews.length} verified {reviews.length === 1 ? 'review' : 'reviews'}</small>
+                </div>
+                <div className="seller-review-distribution">
+                  {ratingDistribution.map(({ rating, count }) => (
+                    <div className="seller-review-rating-row" key={rating}>
+                      <span>{rating} ★</span>
+                      <div><i style={{ width: `${reviews.length ? (count / reviews.length) * 100 : 0}%` }} /></div>
+                      <small>{count}</small>
+                    </div>
+                  ))}
+                </div>
+                <div className="seller-review-response-rate">
+                  <span>Response rate</span>
+                  <strong>{reviewResponseRate}%</strong>
+                </div>
+              </section>
+
+              <section className="seller-review-list-panel">
+                <div className="seller-review-toolbar">
+                  <div className="seller-review-tabs" role="group" aria-label="Filter customer reviews">
+                    {[
+                      { key: 'all', label: `All reviews (${reviews.length})` },
+                      { key: 'needsReply', label: `Needs reply (${reviews.filter(review => !review.sellerResponse?.trim()).length})` },
+                      { key: 'replied', label: 'Replied' }
+                    ].map(filter => (
+                      <button
+                        type="button"
+                        key={filter.key}
+                        className={reviewFilter === filter.key ? 'active' : ''}
+                        aria-pressed={reviewFilter === filter.key}
+                        onClick={() => {
+                          setReviewFilter(filter.key)
+                          setReviewPage(1)
+                        }}
+                      >
+                        {filter.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="seller-review-selectors">
+                    <label>
+                      <span className="visually-hidden">Filter by rating</span>
+                      <select value={reviewRatingFilter} onChange={event => {
+                        setReviewRatingFilter(event.target.value)
+                        setReviewPage(1)
+                      }}>
+                        <option value="all">All ratings</option>
+                        {[5, 4, 3, 2, 1].map(rating => <option key={rating} value={rating}>{rating} stars</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      <span className="visually-hidden">Sort reviews</span>
+                      <select value={reviewSort} onChange={event => {
+                        setReviewSort(event.target.value)
+                        setReviewPage(1)
+                      }}>
+                        <option value="recent">Most recent</option>
+                        <option value="highest">Highest rated</option>
+                        <option value="lowest">Lowest rated</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                {visibleReviews.length ? visibleReviews.map(review => (
+                  <article className="seller-review-card" key={review.id}>
+                    <div className="seller-review-author">
+                      <strong>{review.buyer}</strong>
+                      <span>Verified purchase · {new Date(review.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                    </div>
+                    <div className="seller-review-product-line">
+                      <span className="seller-review-stars" aria-label={`${review.rating} out of 5 stars`}>
+                        {'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}
+                      </span>
+                      <span>{review.product}</span>
+                    </div>
+                    {review.title && <h4>{review.title}</h4>}
+                    {review.body && <p className="seller-review-body">{review.body}</p>}
+                    {review.sellerResponse ? (
+                      <div className="seller-review-response">
+                        <strong>Your reply</strong>
+                        <p>{review.sellerResponse}</p>
+                        <small>Replies are public. Keep it friendly and helpful.</small>
+                      </div>
+                    ) : (
+                      <div className="seller-review-reply">
+                        <strong>Your reply</strong>
+                        <textarea
+                          aria-label={`Reply to review by ${review.buyer}`}
+                          value={reviewResponses[review.id] || ''}
+                          onChange={event => setReviewResponses(current => ({ ...current, [review.id]: event.target.value }))}
+                          maxLength={2000}
+                          placeholder="Write a public reply..."
+                        />
+                        <div className="seller-review-reply-footer">
+                          <small>Replies are public. Keep it friendly and helpful.</small>
+                          <button
+                            type="button"
+                            className="seller-primary-button"
+                            disabled={!reviewResponses[review.id]?.trim()}
+                            onClick={() => respondToReview(review)}
+                          >
+                            Post reply
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                )) : (
+                  <p className="seller-review-empty">
+                    {reviews.length ? 'No reviews match these filters.' : 'Customer reviews will appear after a delivered order is rated.'}
+                  </p>
+                )}
+
+                {filteredReviews.length > 0 && (
+                  <footer className="seller-review-pagination">
+                    <span>
+                      Showing {(currentReviewPage - 1) * reviewPageSize + 1}–{Math.min(currentReviewPage * reviewPageSize, filteredReviews.length)} of {filteredReviews.length} reviews
+                    </span>
+                    <nav aria-label="Review pages">
+                      <button type="button" aria-label="Previous page" disabled={currentReviewPage <= 1} onClick={() => setReviewPage(currentReviewPage - 1)}>‹</button>
+                      {reviewPaginationItems.map(item => item.type === 'ellipsis'
+                        ? <span key={item.key}>…</span>
+                        : (
+                          <button
+                            type="button"
+                            key={item.value}
+                            aria-current={currentReviewPage === item.value ? 'page' : undefined}
+                            className={currentReviewPage === item.value ? 'active' : ''}
+                            onClick={() => setReviewPage(item.value)}
+                          >
+                            {item.value}
+                          </button>
+                        ))}
+                      <button type="button" aria-label="Next page" disabled={currentReviewPage >= reviewPageCount} onClick={() => setReviewPage(currentReviewPage + 1)}>›</button>
+                    </nav>
+                  </footer>
+                )}
+              </section>
             </div>
           )}
 
@@ -2058,55 +3152,373 @@ export default function SellerDashboard() {
           )}
 
           {section === 'analytics' && (
-            <>
-              <div className="seller-metric-grid seller-analytics-grid">
-                <article><span>Daily sales</span><strong>{formatPeso(dashboard?.metrics.dailySales)}</strong><BarChart3 size={20} /></article>
-                <article><span>Weekly sales</span><strong>{formatPeso(dashboard?.metrics.weeklySales)}</strong><BarChart3 size={20} /></article>
-                <article><span>Monthly sales</span><strong>{formatPeso(dashboard?.metrics.currentMonthSales)}</strong><BarChart3 size={20} /></article>
-                <article><span>Average order value</span><strong>{formatPeso(dashboard?.metrics.averageOrderValue)}</strong><CircleDollarSign size={20} /></article>
-                <article><span>Customers</span><strong>{dashboard?.metrics.customers || 0}</strong><Store size={20} /></article>
-                <article><span>Total revenue</span><strong>{formatPeso(sales)}</strong><CircleDollarSign size={20} /></article>
-              </div>
-              <div className="seller-panel seller-analytics-columns">
-                <div>
-                  <h3>Best-selling products</h3>
-                  {(dashboard?.metrics.bestSellingProducts || []).length
-                    ? dashboard.metrics.bestSellingProducts.map(product => <p key={product.name}>{product.name} · {product.sold} sold</p>)
-                    : <p className="seller-analytics-empty">Sales data will appear here after your first order.</p>}
+            <div className="seller-analytics-page">
+              <div className="seller-analytics-toolbar">
+                <div className="seller-analytics-periods" role="group" aria-label="Sales reporting period">
+                  {['Daily', 'Weekly', 'Monthly'].map(period => (
+                    <button
+                      type="button"
+                      key={period}
+                      className={analyticsPeriod === period ? 'is-active' : ''}
+                      aria-pressed={analyticsPeriod === period}
+                      onClick={() => setAnalyticsPeriod(period)}
+                    >
+                      {period}
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <h3>Least-selling products</h3>
-                  {(dashboard?.metrics.leastSellingProducts || []).length
-                    ? dashboard.metrics.leastSellingProducts.map(product => <p key={product.name}>{product.name} · {product.sold} sold</p>)
-                    : <p className="seller-analytics-empty">There are no products to compare yet.</p>}
+                <div className="seller-analytics-toolbar-actions">
+                  <button className="seller-primary-button" type="button" onClick={downloadReport}>
+                    <Download size={16} /> Export report
+                  </button>
                 </div>
               </div>
-            </>
+
+              <div className="seller-analytics-metrics">
+                <article><span>Gross sales</span><strong>{formatPeso(analyticsGrossSales)}</strong></article>
+                <article><span>Net revenue</span><strong>{formatPeso(analyticsNetRevenue)}</strong></article>
+                <article><span>Orders placed</span><strong>{analyticsOrderCount}</strong></article>
+                <article><span>Average order value</span><strong>{formatPeso(analyticsAverageOrderValue)}</strong></article>
+              </div>
+
+              <div className="seller-analytics-main-grid">
+                <section className="seller-panel seller-analytics-chart-panel">
+                  <div className="seller-analytics-section-heading">
+                    <div><h3>Revenue overview</h3><p>Net sales over the selected period</p></div>
+                    <strong>{formatPeso(analyticsNetRevenue)}</strong>
+                  </div>
+                  {analyticsChartData.some(bucket => bucket.revenue > 0) ? (
+                    <div className="seller-analytics-chart" role="img" aria-label={`${analyticsPeriod} revenue chart`}>
+                      <div className="seller-analytics-y-axis">
+                        {[1, 0.5, 0].map(ratio => <span key={ratio}>{formatPeso(analyticsChartMax * ratio)}</span>)}
+                      </div>
+                      <div className="seller-analytics-plot">
+                        <div className="seller-analytics-gridlines"><i /><i /><i /></div>
+                        <div className="seller-analytics-bars">
+                          {analyticsChartData.map(bucket => (
+                            <div className="seller-analytics-bar-column" key={`${bucket.label}-${bucket.start.toISOString()}`}>
+                              <div
+                                className="seller-analytics-bar"
+                                style={{ height: `${Math.max(bucket.revenue ? (bucket.revenue / analyticsChartMax) * 100 : 0, bucket.revenue ? 4 : 0)}%` }}
+                                title={`${bucket.label}: ${formatPeso(bucket.revenue)}`}
+                              />
+                              <span>{bucket.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="seller-analytics-chart-empty">Revenue data for this period will appear here.</div>
+                  )}
+                </section>
+
+                <section className="seller-panel seller-analytics-orders-panel">
+                  <div className="seller-analytics-section-heading">
+                    <div><h3>Order statistics</h3><p>Order status breakdown</p></div>
+                  </div>
+                  {[
+                    { label: 'Completed', count: analyticsCompletedCount, color: 'completed' },
+                    { label: 'Pending', count: analyticsPendingCount, color: 'pending' },
+                    { label: 'Cancelled', count: analyticsCancelledCount, color: 'cancelled' }
+                  ].map(status => (
+                    <div className="seller-analytics-status" key={status.label}>
+                      <div><span><i className={`is-${status.color}`} />{status.label}</span><strong>{status.count}</strong></div>
+                      <div className="seller-analytics-status-track">
+                        <i className={`is-${status.color}`} style={{ width: `${analyticsOrderCount ? (status.count / analyticsOrderCount) * 100 : 0}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                  <p className="seller-analytics-orders-total">{analyticsOrderCount} total orders in this period</p>
+                </section>
+              </div>
+
+              <section className="seller-panel seller-analytics-products-panel">
+                <div className="seller-analytics-section-heading">
+                  <div><h3>Best-selling products</h3><p>Your top products for {analyticsPeriod.toLowerCase()} sales</p></div>
+                </div>
+                <div className="seller-analytics-product-table-wrap">
+                  <table className="seller-analytics-product-table">
+                    <thead><tr><th>Rank</th><th>Product</th><th>Units sold</th><th>Sales</th></tr></thead>
+                    <tbody>
+                      {analyticsBestSellers.length ? analyticsBestSellers.map((product, index) => (
+                        <tr key={`${product.name}-${index}`}>
+                          <td><span className="seller-analytics-rank">{String(index + 1).padStart(2, '0')}</span></td>
+                          <td>{product.name}</td>
+                          <td>{product.sold}</td>
+                          <td>{formatPeso(product.revenue)}</td>
+                        </tr>
+                      )) : (
+                        <tr><td className="seller-analytics-product-empty" colSpan="4">Product sales for this period will appear here.</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
           )}
 
           {section === 'settings' && shopForm && (
-            <form className="seller-panel seller-settings-form" onSubmit={saveShop}>
-              <h3>Shop information</h3>
-              <div className="seller-form-grid">
-                <label>Shop name<input required value={shopForm.shopName || ''} onChange={event => setShopForm(current => ({ ...current, shopName: event.target.value }))} /></label>
-                <label>Main category<select value={shopForm.category || categories[0]} onChange={event => setShopForm(current => ({ ...current, category: event.target.value }))}>{categories.map(category => <option key={category}>{category}</option>)}</select></label>
-                <label>Shop phone<input required value={shopForm.shopPhone || ''} onChange={event => setShopForm(current => ({ ...current, shopPhone: event.target.value }))} /></label>
-                <label>Shop email<input type="email" required value={shopForm.shopEmail || ''} onChange={event => setShopForm(current => ({ ...current, shopEmail: event.target.value }))} /></label>
-                <label>Pickup address<input required value={shopForm.pickupAddress || ''} onChange={event => setShopForm(current => ({ ...current, pickupAddress: event.target.value }))} /></label>
-                <label>Pickup barangay<input required value={shopForm.pickupBarangay || ''} onChange={event => setShopForm(current => ({ ...current, pickupBarangay: event.target.value }))} /></label>
-                <label>Pickup city<input required value={shopForm.pickupCity || ''} onChange={event => setShopForm(current => ({ ...current, pickupCity: event.target.value }))} /></label>
-                <label>Pickup province<input required value={shopForm.pickupProvince || ''} onChange={event => setShopForm(current => ({ ...current, pickupProvince: event.target.value }))} /></label>
-                <label>Flat shipping fee (₱)<input type="number" min="0" max="99999" step="0.01" value={shopForm.shippingFee ?? 60} onChange={event => setShopForm(current => ({ ...current, shippingFee: event.target.value }))} /></label>
-                <label>Store logo URL<input type="url" value={shopForm.logoUrl || ''} onChange={event => setShopForm(current => ({ ...current, logoUrl: event.target.value }))} /></label>
-                <label>Store banner URL<input type="url" value={shopForm.bannerUrl || ''} onChange={event => setShopForm(current => ({ ...current, bannerUrl: event.target.value }))} /></label>
-                <label>Payout account name<input value={shopForm.payoutAccountName || ''} onChange={event => setShopForm(current => ({ ...current, payoutAccountName: event.target.value }))} /></label>
-                <label>Bank or wallet<input value={shopForm.payoutBank || ''} onChange={event => setShopForm(current => ({ ...current, payoutBank: event.target.value }))} /></label>
-                <label>Account number<input value={shopForm.payoutAccountNumber || ''} onChange={event => setShopForm(current => ({ ...current, payoutAccountNumber: event.target.value }))} /></label>
+            <form
+              className="seller-store-profile"
+              onChange={() => setShopFormDirty(true)}
+              onClick={() => setShopFormDirty(true)}
+              onSubmit={saveShop}
+            >
+              <section className="seller-profile-shipping">
+                <h3>Shipping fee</h3>
+                <p>Set your store’s shipping fee charged to buyers at checkout.</p>
+                <div className="seller-profile-shipping-fields">
+                  <label>
+                    <span>Flat shipping fee (₱) <b>*</b></span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="99999"
+                      step="0.01"
+                      required
+                      value={shopForm.shippingFee ?? 60}
+                      onChange={event => setShopForm(current => ({ ...current, shippingFee: event.target.value }))}
+                    />
+                  </label>
+                  <label>
+                    Free shipping minimum order (optional)
+                    <input
+                      type="number"
+                      min="0"
+                      max="99999999.99"
+                      step="0.01"
+                      placeholder="e.g. 500.00 (leave blank for none)"
+                      value={shopForm.freeShippingMinimum ?? ''}
+                      onChange={event => setShopForm(current => ({ ...current, freeShippingMinimum: event.target.value }))}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <header className="seller-store-profile-heading">
+                <div>
+                  <h2>Store Profile</h2>
+                  <p>Make a great first impression on your local community.</p>
+                </div>
+                <button className="seller-profile-save" type="submit" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save Store Profile'}
+                </button>
+              </header>
+
+              {error && <Alert type="error">{error}</Alert>}
+
+              <div className="seller-store-profile-layout">
+                <div className="seller-store-profile-main">
+                  <section className="seller-profile-card seller-profile-branding">
+                    <h3>Store branding</h3>
+                    <div
+                      className={`seller-profile-banner${shopBannerPreview || shopForm.bannerUrl ? ' has-image' : ''}`}
+                      style={shopBannerPreview || shopForm.bannerUrl
+                        ? { backgroundImage: `url("${shopBannerPreview || shopForm.bannerUrl}")` }
+                        : undefined}
+                      role={shopBannerPreview || shopForm.bannerUrl ? 'img' : undefined}
+                      aria-label={shopBannerPreview || shopForm.bannerUrl ? `${shopForm.shopName} store banner` : undefined}
+                    />
+                    <div className="seller-profile-branding-footer">
+                      <div className="seller-profile-brand">
+                        <span className="seller-profile-logo">
+                          {shopLogoPreview || shopForm.logoUrl
+                            ? <img src={shopLogoPreview || shopForm.logoUrl} alt="" />
+                            : <Store size={20} aria-hidden="true" />}
+                        </span>
+                        <div>
+                          <strong>{shopForm.shopName || 'Your store'}</strong>
+                          <button type="button" onClick={() => shopLogoInputRef.current?.click()}>
+                            Change logo
+                          </button>
+                        </div>
+                      </div>
+                      <button type="button" className="seller-profile-text-button" onClick={() => shopBannerInputRef.current?.click()}>
+                        Replace banner
+                      </button>
+                      <input
+                        ref={shopLogoInputRef}
+                        className="seller-profile-hidden-input"
+                        type="file"
+                        accept="image/jpeg,image/png"
+                        onChange={event => setShopLogoFile(event.target.files?.[0] || null)}
+                      />
+                      <input
+                        ref={shopBannerInputRef}
+                        className="seller-profile-hidden-input"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={event => setShopBannerFile(event.target.files?.[0] || null)}
+                      />
+                    </div>
+                  </section>
+
+                  <section className="seller-profile-card">
+                    <h3>Store information</h3>
+                    <div className="seller-profile-info-grid">
+                      <label className="seller-profile-full-field">
+                        <span>Store name <b>*</b></span>
+                        <input required maxLength="120" value={shopForm.shopName || ''} onChange={event => setShopForm(current => ({ ...current, shopName: event.target.value }))} />
+                        <small>This name appears on your public store.</small>
+                      </label>
+                      <label className="seller-profile-full-field">
+                        Store description
+                        <textarea rows="3" maxLength="2000" value={shopForm.description || ''} onChange={event => setShopForm(current => ({ ...current, description: event.target.value }))} />
+                      </label>
+                      <label>
+                        <span>Contact email <b>*</b></span>
+                        <input type="email" required maxLength="255" value={shopForm.shopEmail || ''} onChange={event => setShopForm(current => ({ ...current, shopEmail: event.target.value }))} />
+                        <small>For buyer inquiries and store updates.</small>
+                      </label>
+                      <label>
+                        <span>Contact number <b>*</b></span>
+                        <input required maxLength="30" value={shopForm.shopPhone || ''} onChange={event => setShopForm(current => ({ ...current, shopPhone: event.target.value }))} />
+                        <small>Use an active Philippine mobile number.</small>
+                      </label>
+                    </div>
+                  </section>
+
+                  <section className="seller-profile-card seller-profile-documents">
+                    <div className="seller-profile-section-heading">
+                      <div>
+                        <h3>Verification &amp; business documents</h3>
+                        <p>Upload an updated file whenever a submitted permit or registration is expiring or expired.</p>
+                      </div>
+                    </div>
+                    {[
+                      ['businessRegistration', 'DTI Business Name Registration'],
+                      ['mayorPermit', 'Mayor’s / Business Permit']
+                    ].map(([document, title]) => {
+                      const status = application?.documentStatuses?.[document] || 'not_uploaded'
+                      const fileName = application?.documentNames?.[document]
+                      const expiresAt = shopForm.documentExpiryDates?.[document] || ''
+                      const expiration = expiresAt ? new Date(`${expiresAt}T00:00:00`) : null
+                      const todayStart = new Date(dashboardDate).setHours(0, 0, 0, 0)
+                      const expired = expiration && expiration.getTime() < todayStart
+                      const expiringSoon = expiration && !expired && (expiration.getTime() - todayStart) / 86400000 <= 30
+                      const statusLabel = {
+                        verified: 'Verified',
+                        under_review: 'Under review',
+                        pending_verification: 'Pending review',
+                        uploaded: 'Uploaded',
+                        rejected: 'Resubmission required',
+                        resubmission_required: 'Resubmission required',
+                        not_uploaded: 'Not uploaded'
+                      }[status] || 'Not uploaded'
+                      return (
+                        <div className="seller-profile-document-row" key={document}>
+                          <span className="seller-profile-document-icon"><FileText size={17} aria-hidden="true" /></span>
+                          <div className="seller-profile-document-info">
+                            <strong>{title}</strong>
+                            <span>{fileName || 'No file uploaded'}</span>
+                            <label>
+                              Expires
+                              <input
+                                type="date"
+                                value={expiresAt}
+                                onChange={event => setShopForm(current => ({
+                                  ...current,
+                                  documentExpiryDates: {
+                                    ...current.documentExpiryDates,
+                                    [document]: event.target.value
+                                  }
+                                }))}
+                              />
+                            </label>
+                          </div>
+                          <div className="seller-profile-document-status">
+                            <span className={`seller-profile-badge is-${status}`}>{statusLabel}</span>
+                            {expired && <span className="seller-profile-badge is-expired">Expired</span>}
+                            {expiringSoon && !expired && <span className="seller-profile-badge is-expiring">Expiring soon</span>}
+                          </div>
+                          <label className="seller-profile-upload-button">
+                            <Upload size={13} aria-hidden="true" />
+                            {shopDocumentUploading === document ? 'Uploading...' : application?.documents?.[document] ? 'Upload new' : 'Upload'}
+                            <input
+                              type="file"
+                              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                              disabled={shopDocumentUploading === document}
+                              onChange={event => uploadShopDocument(event, document)}
+                            />
+                          </label>
+                        </div>
+                      )
+                    })}
+                  </section>
+
+                  <details className="seller-profile-card seller-profile-extra">
+                    <summary>Additional shop settings</summary>
+                    <div className="seller-profile-info-grid">
+                      <label>
+                        Main category
+                        <select value={shopForm.category || categories[0]} onChange={event => setShopForm(current => ({ ...current, category: event.target.value }))}>
+                          {categories.map(category => <option key={category}>{category}</option>)}
+                        </select>
+                      </label>
+                      <label>Pickup barangay<input required value={shopForm.pickupBarangay || ''} onChange={event => setShopForm(current => ({ ...current, pickupBarangay: event.target.value }))} /></label>
+                      <label>Pickup city<input required value={shopForm.pickupCity || ''} onChange={event => setShopForm(current => ({ ...current, pickupCity: event.target.value }))} /></label>
+                      <label>Pickup province<input required value={shopForm.pickupProvince || ''} onChange={event => setShopForm(current => ({ ...current, pickupProvince: event.target.value }))} /></label>
+                      <label>Payout account name<input value={shopForm.payoutAccountName || ''} onChange={event => setShopForm(current => ({ ...current, payoutAccountName: event.target.value }))} /></label>
+                      <label>Bank or wallet<input value={shopForm.payoutBank || ''} onChange={event => setShopForm(current => ({ ...current, payoutBank: event.target.value }))} /></label>
+                      <label>Account number<input value={shopForm.payoutAccountNumber || ''} onChange={event => setShopForm(current => ({ ...current, payoutAccountNumber: event.target.value }))} /></label>
+                      <label className="seller-profile-full-field">Shipping policy<textarea rows="2" maxLength="2000" value={shopForm.shippingPolicy || ''} onChange={event => setShopForm(current => ({ ...current, shippingPolicy: event.target.value }))} /></label>
+                      <label className="seller-profile-full-field">Returns policy<textarea rows="2" maxLength="2000" value={shopForm.returnPolicy || ''} onChange={event => setShopForm(current => ({ ...current, returnPolicy: event.target.value }))} /></label>
+                    </div>
+                  </details>
+                </div>
+
+                <aside className="seller-store-profile-aside">
+                  <section className="seller-profile-card seller-profile-glance">
+                    <h3>Your store at a glance</h3>
+                    <div
+                      className={`seller-profile-glance-banner${shopBannerPreview || shopForm.bannerUrl ? ' has-image' : ''}`}
+                      style={shopBannerPreview || shopForm.bannerUrl
+                        ? { backgroundImage: `url("${shopBannerPreview || shopForm.bannerUrl}")` }
+                        : undefined}
+                    />
+                    <div className="seller-profile-glance-identity">
+                      <span className="seller-profile-logo">
+                        {shopLogoPreview || shopForm.logoUrl
+                          ? <img src={shopLogoPreview || shopForm.logoUrl} alt="" />
+                          : <Store size={18} aria-hidden="true" />}
+                      </span>
+                      <div>
+                        <strong>{shopForm.shopName || 'Your store'}</strong>
+                        {application?.status === 'approved' && <span><BadgeCheck size={12} /> Verified local seller</span>}
+                      </div>
+                    </div>
+                    <p className="seller-profile-glance-location">
+                      <MapPin size={12} />
+                      {[shopForm.pickupBarangay, shopForm.pickupCity, shopForm.pickupProvince].filter(Boolean).join(', ') || 'Store location not set'}
+                    </p>
+                    <div className="seller-profile-glance-metrics">
+                      <span>{averageReviewRating ? `${averageReviewRating.toFixed(1)} rating` : 'No ratings'}</span>
+                      <span>{dashboard?.metrics?.products ?? 0} products</span>
+                      <span>{dashboard?.metrics?.customers ?? 0} customers</span>
+                    </div>
+                  </section>
+
+                  <section className="seller-profile-card seller-profile-location">
+                    <h3>Location &amp; store hours</h3>
+                    <label>
+                      Pickup address
+                      <input required maxLength="255" value={shopForm.pickupAddress || ''} onChange={event => setShopForm(current => ({ ...current, pickupAddress: event.target.value }))} />
+                    </label>
+                    <small>{[shopForm.pickupCity, shopForm.pickupProvince].filter(Boolean).join(', ') || 'Philippines'}</small>
+                    <label>
+                      <span><Clock3 size={12} /> Store hours</span>
+                      <input
+                        maxLength="120"
+                        placeholder="e.g. Monday–Saturday · 8 AM–6 PM"
+                        value={shopForm.storeHours || ''}
+                        onChange={event => setShopForm(current => ({ ...current, storeHours: event.target.value }))}
+                      />
+                    </label>
+                    <small>Shown to buyers on your store page.</small>
+                  </section>
+                </aside>
               </div>
-              <label className="seller-description-field">Store description<textarea rows="3" maxLength={2000} value={shopForm.description || ''} onChange={event => setShopForm(current => ({ ...current, description: event.target.value }))} /></label>
-              <label className="seller-description-field">Shipping policy<textarea rows="3" maxLength={2000} value={shopForm.shippingPolicy || ''} onChange={event => setShopForm(current => ({ ...current, shippingPolicy: event.target.value }))} /></label>
-              <label className="seller-description-field">Returns policy<textarea rows="3" maxLength={2000} value={shopForm.returnPolicy || ''} onChange={event => setShopForm(current => ({ ...current, returnPolicy: event.target.value }))} /></label>
-              <button className="seller-primary-button" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save shop settings'}</button>
             </form>
           )}
         </section>
@@ -2168,6 +3580,23 @@ export default function SellerDashboard() {
         </section>
       </Modal>
       <Modal
+        isOpen={showProductDiscardConfirmation}
+        onClose={() => setShowProductDiscardConfirmation(false)}
+        onConfirm={() => {
+          setShowProductDiscardConfirmation(false)
+          discardProductChanges()
+        }}
+        title="Discard product changes?"
+        confirmLabel="Discard changes"
+        cancelLabel="Continue editing"
+        confirmVariant="danger"
+        confirmDisabled={saving}
+      >
+        <p className="confirmation-description">
+          Your unsaved product details and selected media will be discarded.
+        </p>
+      </Modal>
+      <Modal
         isOpen={Boolean(productSaveResult)}
         onClose={() => setProductSaveResult(null)}
         className="seller-product-result-modal"
@@ -2183,20 +3612,179 @@ export default function SellerDashboard() {
           </button>
         </div>
       </Modal>
+      <Modal
+        isOpen={Boolean(inventoryAdjustmentProduct)}
+        onClose={() => {
+          if (!inventorySaving) setInventoryAdjustmentProduct(null)
+        }}
+        className="seller-inventory-adjustment-modal"
+        title={(
+          <span className="seller-inventory-adjustment-title">
+            <strong>Restock inventory</strong>
+            <small>
+              {inventoryAdjustmentProduct?.name || 'Product'}
+              {inventoryAdjustmentProduct?.details?.weight ? ` (${inventoryAdjustmentProduct.details.weight}${inventoryAdjustmentProduct.details.weightUnit || 'kg'})` : ''}
+              {inventoryAdjustmentProduct?.sku ? ` · ${inventoryAdjustmentProduct.sku}` : ''}
+            </small>
+          </span>
+        )}
+        confirmLabel={inventorySaving ? 'Restocking…' : 'Confirm restock'}
+        cancelLabel="Cancel"
+        confirmDisabled={inventorySaving}
+        onConfirm={saveInventoryStock}
+      >
+        <div className="seller-inventory-current-stock">
+          <span>Current stock on hand</span>
+          <strong>{formatStockQuantity(inventoryAdjustmentProduct?.stock, inventoryAdjustmentProduct?.unit)}</strong>
+        </div>
+        <label className="seller-inventory-stock-field">
+          Quantity to add
+          <input
+            type="number"
+            min="1"
+            step="1"
+            inputMode="numeric"
+            value={inventoryRestockQuantity}
+            onChange={event => setInventoryRestockQuantity(event.target.value)}
+            disabled={inventorySaving}
+          />
+        </label>
+        <label className="seller-inventory-stock-field seller-inventory-batch-note">
+          Batch note (optional)
+          <input
+            type="text"
+            maxLength={500}
+            placeholder="e.g. Morning kitchen batch"
+            value={inventoryBatchNote}
+            onChange={event => setInventoryBatchNote(event.target.value)}
+            disabled={inventorySaving}
+          />
+        </label>
+      </Modal>
+      <Modal
+        isOpen={Boolean(editingDiscount)}
+        onClose={() => {
+          if (!discountSaving) {
+            setEditingDiscount(null)
+            setDiscountError('')
+          }
+        }}
+        className="seller-discount-edit-modal"
+        title="Edit discount"
+      >
+        <form className="seller-discount-edit-form" onSubmit={saveEditedDiscount}>
+          <p>Update voucher details for {editingDiscount?.code}.</p>
+          {discountError && <Alert type="error">{discountError}</Alert>}
+          <div className="seller-discount-edit-fields">
+            <label>
+              Voucher code
+              <input
+                required
+                maxLength={40}
+                pattern="[A-Za-z0-9_-]+"
+                value={discountEditForm.code}
+                onChange={event => setDiscountEditForm(current => ({ ...current, code: event.target.value.toUpperCase() }))}
+              />
+            </label>
+            <label>
+              Status
+              <select value={discountEditForm.status} onChange={event => setDiscountEditForm(current => ({ ...current, status: event.target.value }))}>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+              </select>
+            </label>
+            <label>
+              Discount type
+              <select value={discountEditForm.type} onChange={event => setDiscountEditForm(current => ({ ...current, type: event.target.value }))}>
+                <option value="percentage">Percentage (%)</option>
+                <option value="fixed_amount">Fixed amount (₱)</option>
+                <option value="minimum_spend">Minimum spend discount</option>
+              </select>
+            </label>
+            <label>
+              Discount value
+              <input
+                type="number"
+                min="0.01"
+                max={discountEditForm.type === 'percentage' ? '90' : '99999999.99'}
+                step="0.01"
+                required
+                value={discountEditForm.value}
+                onChange={event => setDiscountEditForm(current => ({ ...current, value: event.target.value }))}
+              />
+            </label>
+            <label>
+              Minimum spend (₱)
+              <input
+                type="number"
+                min="0.01"
+                max="99999999.99"
+                step="0.01"
+                required={discountEditForm.type === 'minimum_spend'}
+                value={discountEditForm.minimumSpend}
+                onChange={event => setDiscountEditForm(current => ({ ...current, minimumSpend: event.target.value }))}
+              />
+            </label>
+            <label>
+              Valid until
+              <input
+                type="datetime-local"
+                value={discountEditForm.endsAt}
+                onChange={event => setDiscountEditForm(current => ({ ...current, endsAt: event.target.value }))}
+              />
+            </label>
+          </div>
+          <div className="seller-discount-edit-actions">
+            <button type="button" className="seller-secondary-button" onClick={() => setEditingDiscount(null)} disabled={discountSaving}>Cancel</button>
+            <button type="submit" className="seller-primary-button" disabled={discountSaving}>
+              {discountSaving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </form>
+      </Modal>
       <ConfirmationDialog
         isOpen={Boolean(pendingConfirmation)}
         onCancel={() => {
           if (!confirmingAction) setPendingConfirmation(null)
         }}
         onConfirm={confirmPendingAction}
-        title={pendingConfirmation?.type === 'cancel-order' ? 'Cancel this order?' : 'Delete product?'}
+        title={
+          pendingConfirmation?.type === 'cancel-order'
+            ? 'Cancel this order?'
+            : pendingConfirmation?.type === 'switch-buyer'
+              ? 'Switch to buyer view?'
+              : pendingConfirmation?.type === 'logout'
+                ? 'Log out of your account?'
+                : 'Delete product?'
+        }
         description={
           pendingConfirmation?.type === 'cancel-order'
             ? `Order ${pendingConfirmation.item.id} will be cancelled and its inventory returned to stock.`
-            : `Are you sure you want to delete “${pendingConfirmation?.item.name || 'this product'}”? This action cannot be undone.`
+            : pendingConfirmation?.type === 'switch-buyer'
+              ? 'You will leave the seller dashboard and return to the buyer marketplace.'
+              : pendingConfirmation?.type === 'logout'
+                ? 'You will be signed out of your account.'
+                : `Are you sure you want to delete “${pendingConfirmation?.item.name || 'this product'}”? This action cannot be undone.`
         }
-        confirmLabel={pendingConfirmation?.type === 'cancel-order' ? 'Cancel order' : 'Delete product'}
-        cancelLabel={pendingConfirmation?.type === 'cancel-order' ? 'Keep order' : 'Keep product'}
+        confirmLabel={
+          pendingConfirmation?.type === 'cancel-order'
+            ? 'Cancel order'
+            : pendingConfirmation?.type === 'switch-buyer'
+              ? 'Switch to buyer'
+              : pendingConfirmation?.type === 'logout'
+                ? 'Log out'
+                : 'Delete product'
+        }
+        cancelLabel={
+          pendingConfirmation?.type === 'cancel-order'
+            ? 'Keep order'
+            : pendingConfirmation?.type === 'switch-buyer'
+              ? 'Stay in seller dashboard'
+              : pendingConfirmation?.type === 'logout'
+                ? 'Stay signed in'
+                : 'Keep product'
+        }
+        destructive={pendingConfirmation?.type !== 'switch-buyer'}
         busy={confirmingAction}
       />
     </main>

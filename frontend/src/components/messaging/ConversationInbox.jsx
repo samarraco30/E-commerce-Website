@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageCircle, RefreshCw, Send, X } from 'lucide-react'
+import { MessageCircle, RefreshCw, Search, Send, X } from 'lucide-react'
 import api from '../../services/api'
 import Alert from '../common/Alert'
 import EmptyState from '../common/EmptyState'
@@ -8,11 +8,42 @@ import '../../styles/buyer/buyer-messages.css'
 
 const requestErrorMessage = (error, fallback) =>
   error.response?.data?.message || fallback
+const formatConversationTime = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  }
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return date.toLocaleDateString([], { day: 'numeric', month: 'short' })
+}
+const formatMessageDay = value => {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const dateLabel = date.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
+  if (date.toDateString() === today.toDateString()) return `Today · ${dateLabel}`
+  if (date.toDateString() === yesterday.toDateString()) return `Yesterday · ${dateLabel}`
+  return dateLabel
+}
+const formatMessagePeso = value => new Intl.NumberFormat('en-PH', {
+  style: 'currency',
+  currency: 'PHP',
+  maximumFractionDigits: 2
+}).format(Number(value || 0))
 
 export default function ConversationInbox({
   mode = 'buyer',
   initialSellerId = '',
   initialSellerName = '',
+  orders = [],
+  onViewBuyerOrders = () => {},
   compact = false,
   onClose = () => {}
 }) {
@@ -33,6 +64,8 @@ export default function ConversationInbox({
   const [selectedSellerId] = useState(initialSellerId)
   const [startingConversation, setStartingConversation] = useState(false)
   const [startError, setStartError] = useState('')
+  const [conversationSearch, setConversationSearch] = useState('')
+  const [conversationFilter, setConversationFilter] = useState('all')
 
   const updateConversationList = useCallback(nextConversations => {
     setConversations(nextConversations)
@@ -66,7 +99,6 @@ export default function ConversationInbox({
   }, [updateConversationList])
 
   const refreshConversations = () => {
-    setConversationsLoading(true)
     setConversationsError('')
     loadConversations()
   }
@@ -143,7 +175,6 @@ export default function ConversationInbox({
         body: messageText.trim()
       })
       setMessageText('')
-      setMessagesLoading(true)
       setThreadVersion(version => version + 1)
       await loadConversations()
     } catch (requestError) {
@@ -169,7 +200,6 @@ export default function ConversationInbox({
         body: messageText.trim()
       })
       setMessageText('')
-      setMessagesLoading(true)
       setSelectedConversationId(data.data.conversation.id)
       await loadConversations()
     } catch (requestError) {
@@ -185,6 +215,21 @@ export default function ConversationInbox({
   const selectedSummary = conversations.find(
     conversation => conversation.id === selectedConversationId
   )
+  const selectedBuyerId = activeConversation?.buyerId || selectedSummary?.buyerId
+  const selectedBuyerOrder = isSeller && selectedBuyerId != null
+    ? orders.find(order => String(order.buyer?.id) === String(selectedBuyerId))
+    : null
+  const unreadMessageCount = conversations.reduce(
+    (total, conversation) => total + Number(conversation.unreadCount || 0),
+    0
+  )
+  const visibleConversations = conversations.filter(conversation => {
+    const matchesFilter = conversationFilter === 'all' || conversation.unreadCount > 0
+    const query = conversationSearch.trim().toLowerCase()
+    const matchesSearch = !query ||
+      `${conversation.otherParticipantName} ${conversation.latestMessage?.body || ''}`.toLowerCase().includes(query)
+    return matchesFilter && matchesSearch
+  })
   const isSelectedConversationLoading = selectedConversationId != null &&
     (messagesLoading || loadedConversationId !== selectedConversationId)
 
@@ -214,25 +259,6 @@ export default function ConversationInbox({
           </button>
         </header>
       )}
-      {isSeller && (
-        <header className="conversation-inbox-heading">
-          <div>
-            <span className="conversation-eyebrow">SHOP COMMUNICATIONS</span>
-            <h1>Messages</h1>
-            <p>Reply to questions from buyers.</p>
-          </div>
-          <button
-            type="button"
-            className="conversation-refresh-button"
-            onClick={refreshConversations}
-            disabled={conversationsLoading}
-          >
-            <RefreshCw size={16} className={conversationsLoading ? 'is-spinning' : ''} />
-            Refresh
-          </button>
-        </header>
-      )}
-
       {conversationsError && (
         <Alert type="error" title="Unable to load messages">
           {conversationsError}
@@ -242,30 +268,77 @@ export default function ConversationInbox({
       <div className={`conversation-inbox-layout${compact ? ' is-compact' : ''}`}>
         {!compact && (
           <aside className="conversation-list-panel" aria-label="Conversations">
-          <div className="conversation-list-heading">
-            <h2>Chats</h2>
-            {!isSeller && (
+          {isSeller ? (
+            <div className="conversation-seller-list-header">
+              <div className="conversation-list-heading">
+                <h2>Inbox</h2>
+                <span>{unreadMessageCount} unread</span>
+                <button
+                  type="button"
+                  className="conversation-refresh-button"
+                  onClick={refreshConversations}
+                  disabled={conversationsLoading}
+                  aria-label="Refresh conversations"
+                  title="Refresh conversations"
+                >
+                  <RefreshCw size={14} className={conversationsLoading ? 'is-spinning' : ''} />
+                </button>
+              </div>
+              <label className="conversation-search">
+                <Search size={14} aria-hidden="true" />
+                <span className="visually-hidden">Search conversations</span>
+                <input
+                  type="search"
+                  value={conversationSearch}
+                  onChange={event => setConversationSearch(event.target.value)}
+                  placeholder="Search conversations"
+                />
+              </label>
+              <div className="conversation-filter-tabs" role="group" aria-label="Filter conversations">
+                <button
+                  type="button"
+                  className={conversationFilter === 'all' ? 'active' : ''}
+                  aria-pressed={conversationFilter === 'all'}
+                  onClick={() => setConversationFilter('all')}
+                >
+                  All messages
+                </button>
+                <button
+                  type="button"
+                  className={conversationFilter === 'unread' ? 'active' : ''}
+                  aria-pressed={conversationFilter === 'unread'}
+                  onClick={() => setConversationFilter('unread')}
+                >
+                  Unread ({unreadMessageCount})
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="conversation-list-heading">
+              <h2>Chats</h2>
               <button
                 type="button"
                 className="conversation-refresh-button"
+                aria-label="Refresh conversations"
                 onClick={refreshConversations}
                 disabled={conversationsLoading}
               >
                 <RefreshCw size={16} className={conversationsLoading ? 'is-spinning' : ''} />
                 Refresh
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {conversationsLoading && conversations.length === 0 ? (
             <p className="conversation-list-status">Loading conversations...</p>
           ) : conversations.length ? (
-            <div className="conversation-list">
-              {conversations.map(conversation => (
+            visibleConversations.length ? (
+              <div className={`conversation-list${isSeller ? ' conversation-list-seller' : ''}`}>
+              {visibleConversations.map(conversation => (
                 <button
                   type="button"
                   key={conversation.id}
-                  className={`conversation-list-item ${selectedConversationId === conversation.id ? 'active' : ''}`}
+                  className={`conversation-list-item${isSeller ? ' conversation-list-item-seller' : ''} ${selectedConversationId === conversation.id ? 'active' : ''}`}
                   aria-pressed={selectedConversationId === conversation.id}
                   onClick={() => {
                     if (selectedConversationId === conversation.id) {
@@ -280,21 +353,28 @@ export default function ConversationInbox({
                     }
                   }}
                 >
-                  <span className="conversation-list-avatar">
-                    <MessageCircle size={17} />
-                  </span>
+                  {!isSeller && <span className="conversation-list-avatar"><MessageCircle size={17} /></span>}
                   <span className="conversation-list-copy">
-                    <strong>{conversation.otherParticipantName}</strong>
+                    <span className="conversation-list-meta">
+                      <strong>{conversation.otherParticipantName}</strong>
+                      {isSeller && <time>{formatConversationTime(conversation.lastMessageAt)}</time>}
+                    </span>
                     <small>{conversation.latestMessage?.body || 'No messages yet'}</small>
                   </span>
-                  {conversation.unreadCount > 0 && (
+                  {conversation.unreadCount > 0 && isSeller && (
+                    <span className="conversation-unread-dot" aria-label={`${conversation.unreadCount} unread messages`} />
+                  )}
+                  {conversation.unreadCount > 0 && !isSeller && (
                     <span className="conversation-unread-count" aria-label={`${conversation.unreadCount} unread messages`}>
                       {conversation.unreadCount}
                     </span>
                   )}
                 </button>
               ))}
-            </div>
+              </div>
+            ) : (
+              <p className="conversation-list-status">No conversations match your search.</p>
+            )
           ) : (
             <p className="conversation-list-status">No conversations yet.</p>
           )}
@@ -318,7 +398,7 @@ export default function ConversationInbox({
                 <>
                   {messagesError && <Alert type="error">{messagesError}</Alert>}
                   <div className="conversation-message-list" aria-live="polite">
-                    {isSelectedConversationLoading ? (
+                    {isSelectedConversationLoading && messages.length === 0 ? (
                       <p className="conversation-list-status">Loading messages...</p>
                     ) : messages.length ? (
                       messages.map(message => (
@@ -373,7 +453,7 @@ export default function ConversationInbox({
               </form>
             </>
           ) : selectedConversationId == null ? (
-            conversationsLoading ? (
+            conversationsLoading && conversations.length === 0 ? (
               <p className="conversation-list-status">Loading your conversations...</p>
             ) : initialSellerId && !isSeller ? (
               <form className="conversation-new-form" onSubmit={startConversation}>
@@ -421,7 +501,7 @@ export default function ConversationInbox({
             )
           ) : (
             <>
-              <header className="conversation-detail-heading">
+              <header className={`conversation-detail-heading${isSeller ? ' conversation-detail-heading-seller' : ''}`}>
                 <div>
                   <h2>{activeConversation?.otherParticipantName || selectedSummary?.otherParticipantName || 'Conversation'}</h2>
                   <p>
@@ -430,45 +510,83 @@ export default function ConversationInbox({
                       : activeConversation?.shopName || selectedSummary?.shopName}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="conversation-refresh-button"
-                  onClick={() => {
-                    setMessagesError('')
-                    setMessagesLoading(true)
-                    setThreadVersion(version => version + 1)
-                  }}
-                  disabled={isSelectedConversationLoading}
-                  aria-label="Refresh messages"
-                >
-                  <RefreshCw size={16} className={isSelectedConversationLoading ? 'is-spinning' : ''} />
-                  Refresh
-                </button>
+                {isSeller ? (
+                  <button
+                    type="button"
+                    className="conversation-view-orders"
+                    onClick={() => onViewBuyerOrders(activeConversation?.otherParticipantName || selectedSummary?.otherParticipantName)}
+                  >
+                    View buyer orders <span aria-hidden="true">→</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="conversation-refresh-button"
+                    onClick={() => {
+                      setMessagesError('')
+                      setMessagesLoading(true)
+                      setThreadVersion(version => version + 1)
+                    }}
+                    disabled={isSelectedConversationLoading}
+                    aria-label="Refresh messages"
+                  >
+                    <RefreshCw size={16} className={isSelectedConversationLoading ? 'is-spinning' : ''} />
+                    Refresh
+                  </button>
+                )}
               </header>
 
+              {isSeller && selectedBuyerOrder && (
+                <article className="conversation-order-summary">
+                  <div className="conversation-order-summary-heading">
+                    <strong>Order {selectedBuyerOrder.id}</strong>
+                    <span>{selectedBuyerOrder.status}</span>
+                  </div>
+                  <p>
+                    {selectedBuyerOrder.items?.slice(0, 2).map(item =>
+                      `${item.quantity} × ${item.name}`
+                    ).join(' · ')}
+                    {selectedBuyerOrder.items?.length > 2 ? ` · +${selectedBuyerOrder.items.length - 2} more` : ''}
+                  </p>
+                  <small>
+                    {formatMessagePeso(Number(selectedBuyerOrder.subtotal || 0) - Number(selectedBuyerOrder.discountAmount || 0))}
+                  </small>
+                </article>
+              )}
+
               {messagesError && <Alert type="error">{messagesError}</Alert>}
-              <div className="conversation-message-list" aria-live="polite">
-                {isSelectedConversationLoading ? (
+              <div className={`conversation-message-list${isSeller ? ' conversation-message-list-seller' : ''}`} aria-live="polite">
+                {isSelectedConversationLoading && messages.length === 0 ? (
                   <p className="conversation-list-status">Loading messages...</p>
                 ) : messages.length ? (
-                  messages.map(message => (
-                    <article
-                      className={`conversation-message ${message.isMine ? 'mine' : ''}`}
-                      key={message.id}
-                    >
-                      <strong>{message.isMine ? 'You' : message.senderName}</strong>
-                      <p>{message.body}</p>
-                      <time dateTime={message.sentAt}>
-                        {new Date(message.sentAt).toLocaleString()}
-                      </time>
-                    </article>
-                  ))
+                  messages.map((message, index) => {
+                    const dayLabel = formatMessageDay(message.sentAt)
+                    const previousDayLabel = index > 0 ? formatMessageDay(messages[index - 1].sentAt) : ''
+                    const sentDate = new Date(message.sentAt)
+                    const sentTime = Number.isNaN(sentDate.getTime())
+                      ? ''
+                      : sentDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                    return (
+                      <Fragment key={message.id}>
+                        {dayLabel && dayLabel !== previousDayLabel && (
+                          <div className="conversation-day-divider"><span>{dayLabel}</span></div>
+                        )}
+                        <article className={`conversation-message${message.isMine ? ' mine' : ''}${isSeller ? ' conversation-message-seller' : ''}`}>
+                          {!isSeller && <strong>{message.isMine ? 'You' : message.senderName}</strong>}
+                          <p>{message.body}</p>
+                          <time dateTime={message.sentAt}>
+                            {sentTime}{isSeller && message.isMine && message.readAt ? ' · Read' : ''}
+                          </time>
+                        </article>
+                      </Fragment>
+                    )
+                  })
                 ) : (
                   <p className="conversation-list-status">No messages in this conversation yet.</p>
                 )}
               </div>
 
-              <form className="conversation-reply-form" onSubmit={sendMessage}>
+              <form className={`conversation-reply-form${isSeller ? ' conversation-reply-form-seller' : ''}`} onSubmit={sendMessage}>
                 <label className="visually-hidden" htmlFor="conversation-reply">
                   Write a message
                 </label>
@@ -476,19 +594,28 @@ export default function ConversationInbox({
                   id="conversation-reply"
                   value={messageText}
                   onChange={event => setMessageText(event.target.value)}
+                  onKeyDown={event => {
+                    if (isSeller && event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
                   maxLength={5000}
-                  rows={3}
-                  placeholder="Write a message..."
+                  rows={isSeller ? 2 : 3}
+                  placeholder={isSeller ? 'Type your reply...' : 'Write a message...'}
                   required
                 />
-                <button
-                  type="submit"
-                  className="conversation-send-button"
-                  disabled={sending || !messageText.trim()}
-                >
-                  <Send size={16} />
-                  {sending ? 'Sending...' : 'Send'}
-                </button>
+                <div className="conversation-reply-footer">
+                  {isSeller && <small>Enter to send · Shift + Enter for a new line</small>}
+                  <button
+                    type="submit"
+                    className="conversation-send-button"
+                    disabled={sending || !messageText.trim()}
+                  >
+                    {!isSeller && <Send size={16} />}
+                    {sending ? 'Sending...' : isSeller ? 'Send message' : 'Send'}
+                  </button>
+                </div>
               </form>
             </>
           )}

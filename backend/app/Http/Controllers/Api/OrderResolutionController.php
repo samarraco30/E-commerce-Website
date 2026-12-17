@@ -225,7 +225,7 @@ class OrderResolutionController extends Controller
         return response()->json(['data' => $query
             ->with(['order.sellerApplication', 'buyer'])
             ->latest()
-            ->paginate(25)
+            ->paginate(10)
             ->through(fn (OrderCancellation $item) => $this->cancellationData($item, true))]);
     }
 

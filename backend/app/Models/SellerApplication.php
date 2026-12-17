@@ -13,6 +13,7 @@ class SellerApplication extends Model
         'shop_name',
         'category',
         'status',
+        'archived_status',
         'application_data',
         'documents',
         'reviewer_note',

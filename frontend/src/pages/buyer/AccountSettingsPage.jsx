@@ -268,6 +268,7 @@ export default function AccountSettingsPage() {
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('')
   const [cropSourceUrl, setCropSourceUrl] = useState('')
   const [loading, setLoading] = useState(true)
+  const [retryingProfile, setRetryingProfile] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [profileError, setProfileError] = useState('')
   const [profileFieldErrors, setProfileFieldErrors] = useState({})
@@ -377,18 +378,18 @@ export default function AccountSettingsPage() {
   }
 
   const retryProfileLoad = async () => {
-    setLoading(true)
-    setLoadError('')
+    setRetryingProfile(true)
 
     try {
       applyProfile(await fetchProfile())
+      setLoadError('')
     } catch (requestError) {
       setLoadError(
         requestError.response?.data?.message ||
           'We could not load your account details. Please try again.'
       )
     } finally {
-      setLoading(false)
+      setRetryingProfile(false)
     }
   }
 
@@ -572,7 +573,9 @@ export default function AccountSettingsPage() {
       return (
         <div className="buyer-account-settings-message error" role="alert">
           <span>{loadError}</span>
-          <button type="button" onClick={retryProfileLoad}>Try again</button>
+          <button type="button" onClick={retryProfileLoad} disabled={retryingProfile}>
+            {retryingProfile ? 'Retrying...' : 'Try again'}
+          </button>
         </div>
       )
     }

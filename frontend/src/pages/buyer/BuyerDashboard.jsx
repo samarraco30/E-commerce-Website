@@ -192,7 +192,7 @@ function ProductGridSkeleton() {
   )
 }
 
-export default function BuyerDashboard({ searchTerm = '' }) {
+export default function BuyerDashboard({ searchTerm = '', isSeller = false, sellerStatusKnown = true }) {
   const { addItem } = useCart()
   const { error: toastError } = useToast()
   const navigate = useNavigate()
@@ -575,7 +575,7 @@ export default function BuyerDashboard({ searchTerm = '' }) {
         )}
 
         {/* LOCAL SELLER SECTION */}
-        <section className="buyer-seller-banner" id="buyer-sellers">
+        {sellerStatusKnown && !isSeller && <section className="buyer-seller-banner" id="buyer-sellers">
           <div>
             <span className="buyer-eyebrow">FOR LOCAL ENTREPRENEURS</span>
             <h2>Have products to share?</h2>
@@ -588,7 +588,7 @@ export default function BuyerDashboard({ searchTerm = '' }) {
           <Link to="/buyer/become-seller">
             Start Selling <ArrowRight size={16} />
           </Link>
-        </section>
+        </section>}
       </div>
 
     </div>

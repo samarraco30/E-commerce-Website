@@ -377,10 +377,15 @@
 .buyer-logout-modal-actions {
   display: flex;
   justify-content: center;
-  gap: 10px;
+  gap: 16px;
+}
+
+.buyer-logout-modal h2 + .buyer-logout-modal-actions {
+  margin-top: 22px;
 }
 
 .buyer-logout-modal-actions button {
+  min-width: 88px;
   min-height: 42px;
   padding: 0 16px;
   border: 1px solid transparent;

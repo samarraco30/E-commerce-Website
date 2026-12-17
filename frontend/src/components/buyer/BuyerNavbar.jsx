@@ -271,7 +271,7 @@ export default function BuyerNavbar({ onSearch }) {
 
                   {sellerStatusKnown && isSeller && (
                     <Link
-                      to="/seller"
+                      to="/seller/switching"
                       onClick={() => setProfileOpen(false)}
                     >
                       <Store size={17} />
@@ -426,7 +426,7 @@ export default function BuyerNavbar({ onSearch }) {
             </Link>
 
             <Link
-              to="/seller"
+              to="/seller/switching"
               onClick={() => setMobileOpen(false)}
             >
               Seller Center
@@ -441,20 +441,22 @@ export default function BuyerNavbar({ onSearch }) {
               My Profile
             </Link>
 
-            <Link
-              to="/buyer/become-seller"
-              className={
-                location.pathname.startsWith('/buyer/become-seller') ? 'active' : ''
-              }
-              aria-current={
-                location.pathname.startsWith('/buyer/become-seller')
-                  ? 'page'
-                  : undefined
-              }
-              onClick={() => setMobileOpen(false)}
-            >
-              Become a Seller
-            </Link>
+            {!isSeller && (
+              <Link
+                to="/buyer/become-seller"
+                className={
+                  location.pathname.startsWith('/buyer/become-seller') ? 'active' : ''
+                }
+                aria-current={
+                  location.pathname.startsWith('/buyer/become-seller')
+                    ? 'page'
+                    : undefined
+                }
+                onClick={() => setMobileOpen(false)}
+              >
+                Become a Seller
+              </Link>
+            )}
           </div>
         )}
       </header>

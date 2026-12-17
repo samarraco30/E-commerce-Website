@@ -176,10 +176,11 @@ class MessageController extends Controller
 
         return [
             'id' => $conversation->id,
+            'buyerId' => $conversation->buyer_id,
             'sellerApplicationId' => $conversation->seller_application_id,
             'shopName' => $conversation->sellerApplication->shop_name,
             'otherParticipantName' => $isSeller
-                ? $conversation->buyer->name
+                ? ($conversation->buyer?->name ?? 'Deleted customer')
                 : $conversation->sellerApplication->shop_name,
             'isSeller' => $isSeller,
             'lastMessageAt' => $conversation->last_message_at?->toISOString(),

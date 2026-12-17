@@ -121,28 +121,39 @@ class OrderTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->actingAs($buyer, 'sanctum')
-            ->postJson('/api/orders', [
-                'customer' => [
-                    'fullName' => 'Buyer Example',
-                    'email' => $buyer->email,
-                    'phone' => '09123456789',
-                    'address' => '12 Market Road',
-                    'barangay' => 'Poblacion',
-                    'city' => 'Sta. Maria',
-                    'country' => 'Philippines',
-                    'regionCode' => '0300000000',
-                    'provinceCode' => '0308000000',
-                    'cityMunicipalityCode' => '0308600000',
-                    'barangayCode' => '0308600001',
-                    'postalCode' => '3022',
-                ],
-                'items' => [['id' => "seller-{$product->id}", 'quantity' => 2, 'price' => 1]],
-            ])
+        $checkoutPayload = [
+            'customer' => [
+                'fullName' => 'Buyer Example',
+                'email' => $buyer->email,
+                'phone' => '09123456789',
+                'address' => '12 Market Road',
+                'barangay' => 'Poblacion',
+                'city' => 'Sta. Maria',
+                'country' => 'Philippines',
+                'regionCode' => '0300000000',
+                'provinceCode' => '0308000000',
+                'cityMunicipalityCode' => '0308600000',
+                'barangayCode' => '0308600001',
+                'postalCode' => '3022',
+            ],
+            'items' => [['id' => "seller-{$product->id}", 'quantity' => 2, 'price' => 1]],
+        ];
+        $idempotencyKey = 'order-test-unique-key';
+
+        $firstResponse = $this->actingAs($buyer, 'sanctum')
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson('/api/orders', $checkoutPayload)
             ->assertCreated()
             ->assertJsonPath('data.0.status', 'Order placed')
             ->assertJsonPath('data.0.subtotal', 160);
 
+        $this->actingAs($buyer, 'sanctum')
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson('/api/orders', $checkoutPayload)
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $firstResponse->json('data.0.id'));
+
+        $this->assertSame(1, Order::count());
         $order = Order::firstOrFail();
         $this->assertSame(3, $product->fresh()->stock);
 
@@ -223,38 +234,49 @@ class OrderTest extends TestCase
             'is_active' => true,
         ]);
 
+        $checkoutPayload = [
+            'customer' => [
+                'fullName' => 'Buyer Example',
+                'email' => $buyer->email,
+                'phone' => '09123456789',
+                'address' => '12 Market Road',
+                'barangay' => 'Poblacion',
+                'city' => 'Sta. Maria',
+                'country' => 'Philippines',
+                'regionCode' => '0300000000',
+                'provinceCode' => '0308000000',
+                'cityMunicipalityCode' => '0308600000',
+                'barangayCode' => '0308600001',
+                'postalCode' => '3022',
+            ],
+            'items' => [
+                ['id' => "seller-{$product->id}", 'quantity' => 2],
+                ['id' => "seller-{$otherProduct->id}", 'quantity' => 1],
+            ],
+            'paymentMethod' => 'GCash',
+        ];
+        $idempotencyKey = 'gcash-checkout-unique-key';
         $response = $this->actingAs($buyer, 'sanctum')
-            ->postJson('/api/orders', [
-                'customer' => [
-                    'fullName' => 'Buyer Example',
-                    'email' => $buyer->email,
-                    'phone' => '09123456789',
-                    'address' => '12 Market Road',
-                    'barangay' => 'Poblacion',
-                    'city' => 'Sta. Maria',
-                    'country' => 'Philippines',
-                    'regionCode' => '0300000000',
-                    'provinceCode' => '0308000000',
-                    'cityMunicipalityCode' => '0308600000',
-                    'barangayCode' => '0308600001',
-                    'postalCode' => '3022',
-                ],
-                'items' => [
-                    ['id' => "seller-{$product->id}", 'quantity' => 2],
-                    ['id' => "seller-{$otherProduct->id}", 'quantity' => 1],
-                ],
-                'paymentMethod' => 'GCash',
-            ])
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson('/api/orders', $checkoutPayload)
             ->assertCreated()
             ->assertJsonPath('payment.checkoutUrl', 'https://securecheckout.sandbox.hit-pay.com/pay/123');
 
+        $this->actingAs($buyer, 'sanctum')
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson('/api/orders', $checkoutPayload)
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $response->json('data.0.id'));
+
         $attempt = PaymentAttempt::firstOrFail();
+        $this->assertSame(1, PaymentAttempt::count());
         $this->assertSame(330.0, (float) $attempt->amount);
         $this->assertSame('pending', $attempt->status);
         $this->assertCount(2, $attempt->orders);
         $this->assertSame(2, Order::where('payment_attempt_id', $attempt->id)->count());
         Http::assertSent(fn ($request) => $request->hasHeader('X-BUSINESS-API-KEY', 'test-api-key')
             && $request['payment_methods[]'] === 'gcash');
+        Http::assertSentCount(1);
 
         $payload = json_encode([
             'reference_number' => $attempt->reference_number,

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CheckoutRequest;
 use App\Models\Order;
 use App\Models\PaymentAttempt;
 use App\Models\PlatformSetting;
@@ -161,6 +162,12 @@ class OrderController extends Controller
             'discountCode' => ['nullable', 'string', 'max:40'],
         ]);
         $paymentMethod = $validated['paymentMethod'] ?? 'Cash on delivery';
+        $idempotencyKey = $request->header('Idempotency-Key') ?: (string) Str::uuid();
+        abort_unless(
+            preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $idempotencyKey) === 1,
+            422,
+            'The checkout request key is invalid.'
+        );
         if ($paymentMethod === 'GCash'
             && (! config('hitpay.api_key') || ! config('hitpay.salt'))) {
             return response()->json([
@@ -192,7 +199,29 @@ class OrderController extends Controller
         }
         $validated['customer'] = $customer;
 
-        $checkout = DB::transaction(function () use ($request, $validated, $paymentMethod): array {
+        $checkout = DB::transaction(function () use ($request, $validated, $paymentMethod, $idempotencyKey): array {
+            $checkoutRequest = CheckoutRequest::query()->firstOrCreate(
+                [
+                    'buyer_id' => $request->user()->id,
+                    'idempotency_key' => $idempotencyKey,
+                ],
+                ['status' => 'processing']
+            );
+            if (! $checkoutRequest->wasRecentlyCreated) {
+                $checkoutRequest = CheckoutRequest::query()
+                    ->whereKey($checkoutRequest->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                if (in_array($checkoutRequest->status, ['completed', 'failed'], true)) {
+                    return [
+                        'replay' => true,
+                        'request' => $checkoutRequest,
+                    ];
+                }
+
+                abort(409, 'This checkout request is already being processed. Please wait before trying again.');
+            }
+
             $settings = PlatformSetting::values();
             abort_if(
                 $settings['buyer_verification_required'] && ! $request->user()->is_verified,
@@ -341,9 +370,14 @@ class OrderController extends Controller
                     );
                 }
                 $discountAmount = $discount ? $this->discountAmount($discount, (float) $subtotal, true) : 0;
-                $shippingFee = (float) ($applicationProducts->first()->sellerApplication->application_data['shippingFee'] ?? $settings['default_shipping_fee']);
+                $shopDetails = $applicationProducts->first()->sellerApplication->application_data ?? [];
+                $shippingFee = (float) ($shopDetails['shippingFee'] ?? $settings['default_shipping_fee']);
+                $freeShippingMinimum = (float) ($shopDetails['freeShippingMinimum'] ?? 0);
+                if ($freeShippingMinimum > 0 && $subtotal >= $freeShippingMinimum) {
+                    $shippingFee = 0;
+                }
 
-                $createdOrders[] = Order::create([
+                $order = Order::create([
                     'order_number' => 'AF'.strtoupper(Str::random(10)),
                     'buyer_id' => $request->user()->id,
                     'seller_application_id' => $applicationProducts->first()->seller_application_id,
@@ -366,6 +400,9 @@ class OrderController extends Controller
                         'note' => self::STATUS_NOTES[self::STATUSES[0]],
                     ]],
                 ]);
+                $order->checkout_request_id = $checkoutRequest->id;
+                $order->save();
+                $createdOrders[] = $order;
                 if ($discount) {
                     $discount->increment('uses');
                 }
@@ -390,8 +427,24 @@ class OrderController extends Controller
                 }
             }
 
-            return ['orders' => $createdOrders, 'paymentAttempt' => $paymentAttempt];
+            return [
+                'orders' => $createdOrders,
+                'paymentAttempt' => $paymentAttempt,
+                'request' => $checkoutRequest,
+            ];
         });
+
+        if ($checkout['replay'] ?? false) {
+            $storedResponse = $checkout['request']->response_data;
+            abort_if(! is_array($storedResponse), 409, 'The previous checkout request is still being finalized.');
+
+            return response()->json(
+                $storedResponse,
+                $checkout['request']->status === 'failed'
+                    ? $checkout['request']->response_status
+                    : 200
+            );
+        }
 
         $payment = null;
         if ($checkout['paymentAttempt']) {
@@ -443,16 +496,30 @@ class OrderController extends Controller
                     $lockedAttempt->update(['status' => 'failed']);
                 });
 
-                return response()->json([
+                $failureResponse = [
                     'message' => 'HitPay could not start the GCash payment. No order was placed. Please try again or choose cash on delivery.',
-                ], 502);
+                ];
+                $checkout['request']->update([
+                    'status' => 'failed',
+                    'response_data' => $failureResponse,
+                    'response_status' => 502,
+                ]);
+
+                return response()->json($failureResponse, 502);
             }
         }
 
-        return response()->json([
+        $responseData = [
             'data' => collect($checkout['orders'])->map(fn (Order $order) => $this->orderData($order->fresh())),
             'payment' => $payment,
-        ], 201);
+        ];
+        $checkout['request']->update([
+            'status' => 'completed',
+            'response_data' => $responseData,
+            'response_status' => 201,
+        ]);
+
+        return response()->json($responseData, 201);
     }
 
     public function requestReturn(Request $request, string $orderNumber): JsonResponse
@@ -553,6 +620,7 @@ class OrderController extends Controller
                 'seller' => $product->sellerApplication->shop_name,
                 'sellerId' => $product->seller_application_id,
                 'shippingFee' => (float) ($applicationData['shippingFee'] ?? 60),
+                'freeShippingMinimum' => (float) ($applicationData['freeShippingMinimum'] ?? 0),
                 'stock' => $variant['stock'] ?? $product->stock,
                 'quantity' => $item['quantity'],
                 'selectedVariations' => $item['variations'] ?? [],
@@ -891,17 +959,16 @@ class OrderController extends Controller
     private function discountAmount(SellerDiscount $discount, float $eligibleSubtotal, bool $rejectBelowMinimum = false): ?float
     {
         $type = $discount->type ?: 'percentage';
-        if ($type === 'minimum_spend') {
-            $meetsMinimum = $eligibleSubtotal >= (float) $discount->minimum_spend;
+        $minimumSpend = (float) ($discount->minimum_spend ?? 0);
+        if ($minimumSpend > 0 && $eligibleSubtotal < $minimumSpend) {
             if ($rejectBelowMinimum) {
-                abort_unless(
-                    $meetsMinimum,
+                abort(
                     422,
-                    'This discount requires an eligible spend of at least ₱'.number_format((float) $discount->minimum_spend, 2).'.'
+                    'This discount requires an eligible spend of at least ₱'.number_format($minimumSpend, 2).'.'
                 );
-            } elseif (! $meetsMinimum) {
-                return null;
             }
+
+            return null;
         }
 
         $amount = match ($type) {

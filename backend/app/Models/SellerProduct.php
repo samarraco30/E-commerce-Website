@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SellerProduct extends Model
 {
@@ -50,5 +51,10 @@ class SellerProduct extends Model
     public function sellerApplication(): BelongsTo
     {
         return $this->belongsTo(SellerApplication::class);
+    }
+
+    public function moderationLogs(): HasMany
+    {
+        return $this->hasMany(SellerProductModerationLog::class)->latest()->orderByDesc('id');
     }
 }

@@ -14,6 +14,7 @@ export function createCheckoutItems(entries) {
       seller: product.seller || '',
       sellerId: product.sellerId || null,
       shippingFee: Number(product.shippingFee ?? 60),
+      freeShippingMinimum: Number(product.freeShippingMinimum ?? 0),
       unit: product.unit || '',
       selectedVariations,
       variantSku: product.variantSku || null,
@@ -28,4 +29,30 @@ export function createCheckoutItems(entries) {
       )
     }
   })
+}
+
+export function getShippingBySeller(items) {
+  const sellerTotals = new Map()
+  for (const item of items) {
+    const sellerId = item.sellerId ?? item.seller ?? 'sample'
+    const sellerTotal = sellerTotals.get(sellerId) || {
+      shippingFee: Number(item.shippingFee ?? 60),
+      freeShippingMinimum: Number(item.freeShippingMinimum ?? 0),
+      subtotal: 0
+    }
+    sellerTotal.shippingFee = Number(item.shippingFee ?? sellerTotal.shippingFee)
+    sellerTotal.freeShippingMinimum = Math.max(
+      sellerTotal.freeShippingMinimum,
+      Number(item.freeShippingMinimum ?? 0)
+    )
+    sellerTotal.subtotal += Number(item.price || 0) * Number(item.quantity || 0)
+    sellerTotals.set(sellerId, sellerTotal)
+  }
+
+  return new Map([...sellerTotals].map(([sellerId, sellerTotal]) => [
+    sellerId,
+    sellerTotal.freeShippingMinimum > 0 && sellerTotal.subtotal >= sellerTotal.freeShippingMinimum
+      ? 0
+      : sellerTotal.shippingFee
+  ]))
 }

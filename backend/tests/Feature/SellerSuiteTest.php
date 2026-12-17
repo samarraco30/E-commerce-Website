@@ -92,6 +92,37 @@ class SellerSuiteTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_seller_can_restock_a_product_and_record_the_batch_note(): void
+    {
+        [$seller, , $product] = $this->sellerWithProduct(8);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson("/api/seller/products/{$product->id}/restock", [
+                'quantity' => 25,
+                'batchNote' => 'Morning kitchen batch',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.product.stock', 33)
+            ->assertJsonPath('data.batch.quantity', 25)
+            ->assertJsonPath('data.batch.stockBefore', 8)
+            ->assertJsonPath('data.batch.stockAfter', 33)
+            ->assertJsonPath('data.batch.batchNote', 'Morning kitchen batch');
+
+        $this->assertDatabaseHas('seller_inventory_batches', [
+            'seller_product_id' => $product->id,
+            'user_id' => $seller->id,
+            'quantity' => 25,
+            'stock_before' => 8,
+            'stock_after' => 33,
+            'batch_note' => 'Morning kitchen batch',
+        ]);
+        $this->assertSame(33, $product->fresh()->stock);
+
+        $this->postJson("/api/seller/products/{$product->id}/restock", ['quantity' => 0])
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('seller_inventory_batches', 1);
+    }
+
     private function sellerWithProduct(int $stock = 10, array $variations = []): array
     {
         $seller = User::factory()->create();
@@ -232,6 +263,50 @@ class SellerSuiteTest extends TestCase
             ->assertJsonPath('data.0.discountAmount', 50);
     }
 
+    public function test_seller_can_edit_and_pause_a_discount_with_a_minimum_spend(): void
+    {
+        [$seller, , $product] = $this->sellerWithProduct();
+        $discount = $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/discounts', [
+                'name' => 'Welcome offer',
+                'code' => 'WELCOME10',
+                'percentage' => 10,
+            ])
+            ->assertCreated()
+            ->json('data');
+
+        $this->patchJson("/api/seller/discounts/{$discount['id']}", [
+            'name' => 'Welcome offer',
+            'code' => 'WELCOME10',
+            'type' => 'percentage',
+            'percentage' => 10,
+            'minimumSpend' => 200,
+            'endsAt' => now()->addDays(7)->toDateTimeString(),
+            'isActive' => true,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.minimum_spend', 200);
+
+        $buyer = User::factory()->create();
+        $items = [['id' => "seller-{$product->id}", 'quantity' => 2]];
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/discount', [
+                'code' => 'WELCOME10',
+                'items' => $items,
+            ])
+            ->assertUnprocessable();
+
+        $this->actingAs($seller, 'sanctum');
+        $this->patchJson("/api/seller/discounts/{$discount['id']}", ['isActive' => false])
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false);
+        $this->assertDatabaseHas('seller_discounts', [
+            'id' => $discount['id'],
+            'minimum_spend' => 200,
+            'is_active' => false,
+        ]);
+    }
+
     public function test_claimed_voucher_is_auto_applied_but_manual_code_works_without_a_claim(): void
     {
         [$seller, , $product] = $this->sellerWithProduct();
@@ -370,6 +445,26 @@ class SellerSuiteTest extends TestCase
         $this->getJson('/api/seller/discounts')
             ->assertOk()
             ->assertJsonPath('promotionEligible', true);
+
+        $application->update([
+            'application_data' => [
+                'pickupCity' => 'Sta. María Municipality',
+                'pickupProvince' => 'Province of Bulacan',
+            ],
+        ]);
+        $this->getJson('/api/seller/discounts')
+            ->assertOk()
+            ->assertJsonPath('promotionEligible', true);
+
+        $application->update([
+            'application_data' => [
+                'pickupAddress' => 'Street 1, Barangay Poblacion, Sta. Maria, Bulacan',
+            ],
+        ]);
+        $this->getJson('/api/seller/discounts')
+            ->assertOk()
+            ->assertJsonPath('promotionEligible', true);
+
         $this->postJson('/api/seller/discounts', [
             'name' => 'Sta Maria offer',
             'code' => 'LOCAL10',
@@ -460,19 +555,70 @@ class SellerSuiteTest extends TestCase
                 'payoutAccountNumber' => 'SECRET-ACCOUNT-123',
                 'description' => 'Fresh local produce.',
                 'shippingPolicy' => 'Ships within two days.',
+                'shippingFee' => 35,
+                'freeShippingMinimum' => 150,
+                'storeHours' => 'Monday-Saturday · 8 AM-6 PM',
             ])
             ->assertOk()
             ->assertJsonPath('data.details.shippingFee', 35)
+            ->assertJsonPath('data.details.freeShippingMinimum', 150)
+            ->assertJsonPath('data.details.storeHours', 'Monday-Saturday · 8 AM-6 PM')
             ->assertJsonPath('data.details.description', 'Fresh local produce.');
 
         $this->getJson('/api/marketplace/products')
             ->assertOk()
             ->assertJsonPath('data.0.shippingFee', 35)
+            ->assertJsonPath('data.0.freeShippingMinimum', 150)
+            ->assertJsonPath('data.0.storefront.storeHours', 'Monday-Saturday · 8 AM-6 PM')
             ->assertJsonPath('data.0.storefront.shippingPolicy', 'Ships within two days.');
 
         $this->assertStringNotContainsString(
             'SECRET-ACCOUNT-123',
             $seller->sellerApplication()->firstOrFail()->getRawOriginal('application_data')
+        );
+
+        $buyer = User::factory()->create();
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders', [
+                'customer' => $this->customer($buyer),
+                'items' => [['id' => "seller-{$product->id}", 'quantity' => 2]],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.0.shippingFee', 0);
+    }
+
+    public function test_store_profile_branding_and_business_documents_can_be_replaced(): void
+    {
+        [$seller, $application] = $this->sellerWithProduct();
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/shop/branding', [
+                'shopLogo' => UploadedFile::fake()->image('logo.png', 400, 400),
+                'shopBanner' => UploadedFile::fake()->image('banner.png', 1200, 300),
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['details' => ['logoUrl', 'bannerUrl']]]);
+
+        $application = $application->fresh();
+        Storage::disk('public')->assertExists($application->application_data['shopLogoPath']);
+        Storage::disk('public')->assertExists($application->application_data['shopBannerPath']);
+
+        $this->post('/api/seller/shop/documents/businessRegistration', [
+            'file' => UploadedFile::fake()->create('business-registration.pdf', 100, 'application/pdf'),
+            'expiresAt' => '2027-12-31',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.documents.businessRegistration', true)
+            ->assertJsonPath('data.documentStatuses.businessRegistration', 'pending_verification')
+            ->assertJsonPath('data.details.documentExpiryDates.businessRegistration', '2027-12-31');
+
+        $application = $application->fresh();
+        Storage::disk('local')->assertExists($application->documents['businessRegistration']);
+        $this->assertSame(
+            'business-registration.pdf',
+            $application->application_data['documentNames']['businessRegistration']
         );
     }
 

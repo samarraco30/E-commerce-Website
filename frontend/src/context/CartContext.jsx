@@ -34,7 +34,8 @@ function readCart(userId) {
           price: Number(item.price),
           quantity: Number(item.quantity),
           stock: Number(item.stock) > 0 ? Number(item.stock) : 99,
-          shippingFee: Number(item.shippingFee ?? 60)
+          shippingFee: Number(item.shippingFee ?? 60),
+          freeShippingMinimum: Number(item.freeShippingMinimum ?? 0)
         }))
       : []
   } catch (error) {
@@ -238,6 +239,7 @@ export function CartProvider({ children }) {
           seller: product.seller || '',
           sellerId: product.sellerId || null,
           shippingFee: Number(product.shippingFee ?? 60),
+          freeShippingMinimum: Number(product.freeShippingMinimum ?? 0),
           unit: product.unit || '',
           selectedVariations,
           variantSku: product.variantSku || null,

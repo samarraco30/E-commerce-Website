@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   BadgeCheck,
+  Clock3,
   Mail,
   MapPin,
   MessageCircle,
@@ -147,6 +148,12 @@ export default function SellerStorefrontPage({ sellerId }) {
               {shop.location || 'Sta. Maria, Bulacan'}
               <span>Local shop</span>
             </p>
+            {storefront.storeHours && (
+              <p className="seller-storefront-hours">
+                <Clock3 size={13} />
+                {storefront.storeHours}
+              </p>
+            )}
           </div>
           <button type="button" className="seller-storefront-chat" onClick={handleChat}>
             <MessageCircle size={15} />

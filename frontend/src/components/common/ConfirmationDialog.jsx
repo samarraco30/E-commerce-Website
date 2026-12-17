@@ -7,9 +7,11 @@ export default function ConfirmationDialog({
   onConfirm,
   title,
   description,
+  children,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = true,
+  confirmDisabled = false,
   busy = false
 }) {
   const descriptionId = useId()
@@ -23,13 +25,14 @@ export default function ConfirmationDialog({
       confirmLabel={busy ? 'Please wait...' : confirmLabel}
       cancelLabel={cancelLabel}
       confirmVariant={destructive ? 'danger' : 'primary'}
-      confirmDisabled={busy}
+      confirmDisabled={busy || confirmDisabled}
       className="confirmation-modal"
       aria-describedby={descriptionId}
     >
       <p className="confirmation-description" id={descriptionId}>
         {description}
       </p>
+      {children}
     </Modal>
   )
 }

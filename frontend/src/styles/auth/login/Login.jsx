@@ -74,7 +74,9 @@ function Login() {
 
   const [showPassword, setShowPassword] = useState(false)
   const [email, setEmail] = useState(
-    () => window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || ''
+    () => typeof location.state?.email === 'string' && location.state.email
+      ? location.state.email
+      : window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || ''
   )
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(

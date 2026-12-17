@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ProductReview;
 use App\Models\SellerDiscount;
+use App\Models\SellerInventoryBatch;
 use App\Services\SellerPromotionEligibility;
 use App\Models\SellerApplication;
 use App\Models\SellerProduct;
@@ -1004,10 +1005,13 @@ class SellerController extends Controller
             'products' => $products->map(fn (SellerProduct $product) => $this->productData($product)),
             'metrics' => [
                 'products' => $products->count(),
-                'activeProducts' => $products->where('is_active', true)->count(),
+                'activeProducts' => $products
+                    ->filter(fn (SellerProduct $product) => $product->is_active && ! $product->admin_suspended)
+                    ->count(),
                 'inventoryUnits' => $products->sum('stock'),
                 'lowStockProducts' => $products
-                    ->filter(fn (SellerProduct $product) => $product->stock <= $product->critical_stock_level)
+                    ->filter(fn (SellerProduct $product) => ! $product->admin_suspended
+                        && $product->stock <= $product->critical_stock_level)
                     ->count(),
                 'revenue' => $revenue,
                 'orders' => $orders->count(),
@@ -1051,6 +1055,11 @@ class SellerController extends Controller
             'payoutBank' => ['nullable', 'string', 'max:120'],
             'payoutAccountNumber' => ['nullable', 'string', 'max:120'],
             'shippingFee' => ['nullable', 'numeric', 'min:0', 'max:99999'],
+            'freeShippingMinimum' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'storeHours' => ['nullable', 'string', 'max:120'],
+            'documentExpiryDates' => ['nullable', 'array'],
+            'documentExpiryDates.businessRegistration' => ['nullable', 'date'],
+            'documentExpiryDates.mayorPermit' => ['nullable', 'date'],
         ]);
         $details = array_replace($application->application_data, $validated);
         $application->update([
@@ -1058,6 +1067,72 @@ class SellerController extends Controller
             'category' => $validated['category'],
             'application_data' => $details,
         ]);
+
+        return response()->json(['data' => $this->applicationData($application->fresh())]);
+    }
+
+    public function updateShopBranding(Request $request): JsonResponse
+    {
+        $application = $this->approvedApplication($request);
+        $validated = $request->validate([
+            'shopLogo' => ['sometimes', 'required', 'image', 'mimes:jpg,jpeg,png', 'max:5120', 'dimensions:min_width=300,min_height=300'],
+            'shopBanner' => ['sometimes', 'required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+        ]);
+        abort_unless(isset($validated['shopLogo']) || isset($validated['shopBanner']), 422, 'Choose a logo or banner image to upload.');
+
+        $details = $application->application_data ?? [];
+        foreach ([
+            'shopLogo' => ['logoUrl', 'shopLogoPath'],
+            'shopBanner' => ['bannerUrl', 'shopBannerPath'],
+        ] as $field => [$urlKey, $pathKey]) {
+            if (! isset($validated[$field])) {
+                continue;
+            }
+
+            $previousPath = $details[$pathKey] ?? null;
+            $path = $validated[$field]->store("seller-applications/{$application->id}/storefront", 'public');
+            abort_unless($path, 500, "The {$field} image could not be saved.");
+            $details[$urlKey] = Storage::disk('public')->url($path);
+            $details[$pathKey] = $path;
+            if ($previousPath) {
+                Storage::disk('public')->delete($previousPath);
+            }
+        }
+
+        $application->update(['application_data' => $details]);
+
+        return response()->json(['data' => $this->applicationData($application->fresh())]);
+    }
+
+    public function uploadShopDocument(Request $request, string $document): JsonResponse
+    {
+        $application = $this->approvedApplication($request);
+        abort_unless(in_array($document, ['businessRegistration', 'mayorPermit'], true), 404);
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+            'expiresAt' => ['nullable', 'date'],
+        ]);
+
+        $documents = $application->documents ?? [];
+        $previousPath = $documents[$document] ?? null;
+        $path = $validated['file']->store("seller-applications/{$application->id}");
+        abort_unless($path, 500, 'The business document could not be saved.');
+        $documents[$document] = $path;
+
+        $details = $application->application_data ?? [];
+        $details['documentStatuses'][$document] = 'pending_verification';
+        $details['documentNames'][$document] = $validated['file']->getClientOriginalName();
+        if (array_key_exists('expiresAt', $validated)) {
+            $details['documentExpiryDates'][$document] = $validated['expiresAt'];
+        }
+
+        $application->update([
+            'documents' => $documents,
+            'application_data' => $details,
+        ]);
+        if ($previousPath) {
+            Storage::disk('local')->delete($previousPath);
+        }
 
         return response()->json(['data' => $this->applicationData($application->fresh())]);
     }
@@ -1077,6 +1152,62 @@ class SellerController extends Controller
         $product->update($this->validateProduct($request, $application, $product));
 
         return response()->json(['data' => $this->productData($product->fresh())]);
+    }
+
+    public function restockProduct(Request $request, SellerProduct $product): JsonResponse
+    {
+        $application = $this->approvedApplication($request);
+        abort_unless($product->seller_application_id === $application->id, 404);
+        $validated = $request->validate([
+            'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
+            'batchNote' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        [$product, $batch] = DB::transaction(function () use ($request, $product, $application, $validated): array {
+            $lockedProduct = SellerProduct::query()
+                ->whereKey($product->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            abort_unless($lockedProduct->seller_application_id === $application->id, 404);
+            abort_if(
+                ! empty($lockedProduct->variation_combinations),
+                422,
+                'Restock variation products by updating each variation separately.'
+            );
+
+            $stockBefore = (int) $lockedProduct->stock;
+            $stockAfter = $stockBefore + (int) $validated['quantity'];
+            abort_if($stockAfter > 1000000, 422, 'The resulting stock cannot exceed 1,000,000.');
+
+            $lockedProduct->update(['stock' => $stockAfter]);
+            $batch = SellerInventoryBatch::query()->create([
+                'seller_application_id' => $application->id,
+                'seller_product_id' => $lockedProduct->id,
+                'user_id' => $request->user()->id,
+                'quantity' => $validated['quantity'],
+                'stock_before' => $stockBefore,
+                'stock_after' => $stockAfter,
+                'batch_note' => isset($validated['batchNote']) && trim($validated['batchNote']) !== ''
+                    ? trim($validated['batchNote'])
+                    : null,
+            ]);
+
+            return [$lockedProduct->fresh(), $batch];
+        });
+
+        return response()->json([
+            'data' => [
+                'product' => $this->productData($product),
+                'batch' => [
+                    'id' => $batch->id,
+                    'quantity' => $batch->quantity,
+                    'stockBefore' => $batch->stock_before,
+                    'stockAfter' => $batch->stock_after,
+                    'batchNote' => $batch->batch_note,
+                    'createdAt' => $batch->created_at,
+                ],
+            ],
+        ]);
     }
 
     public function deleteProduct(Request $request, SellerProduct $product): JsonResponse
@@ -1369,7 +1500,7 @@ class SellerController extends Controller
             'type' => $type,
             'percentage' => $type === 'percentage' ? $validated['percentage'] : 0,
             'amount' => $type === 'percentage' ? null : $validated['amount'],
-            'minimum_spend' => $type === 'minimum_spend' ? $validated['minimumSpend'] : null,
+            'minimum_spend' => $validated['minimumSpend'] ?? null,
             'max_uses' => $validated['maxUses'] ?? null,
             'starts_at' => $validated['startsAt'] ?? null,
             'ends_at' => $validated['endsAt'] ?? null,
@@ -1377,6 +1508,72 @@ class SellerController extends Controller
         ]);
 
         return response()->json(['data' => $discount], 201);
+    }
+
+    public function updateDiscount(Request $request, SellerDiscount $discount): JsonResponse
+    {
+        $application = $this->approvedApplication($request);
+        abort_unless($discount->seller_application_id === $application->id, 404);
+        abort_unless(
+            app(SellerPromotionEligibility::class)->allows($application),
+            403,
+            'Promotions are available only to sellers whose pickup address is in Sta. Maria, Bulacan.'
+        );
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
+            'code' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:40',
+                'regex:/^[A-Za-z0-9_-]+$/',
+                Rule::unique('seller_discounts', 'code')->ignore($discount->id),
+            ],
+            'type' => ['sometimes', 'required', 'string', Rule::in(['percentage', 'fixed_amount', 'minimum_spend'])],
+            'percentage' => ['required_if:type,percentage', 'nullable', 'numeric', 'gt:0', 'max:90'],
+            'amount' => ['required_if:type,fixed_amount,minimum_spend', 'nullable', 'numeric', 'gt:0', 'max:99999999.99'],
+            'minimumSpend' => ['sometimes', 'required_if:type,minimum_spend', 'nullable', 'numeric', 'gt:0', 'max:99999999.99'],
+            'maxUses' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1000000'],
+            'startsAt' => ['sometimes', 'nullable', 'date'],
+            'endsAt' => ['sometimes', 'nullable', 'date', 'after:startsAt'],
+            'isActive' => ['sometimes', 'boolean'],
+        ]);
+
+        $updates = [];
+        if (array_key_exists('name', $validated)) {
+            $updates['name'] = trim($validated['name']);
+        }
+        if (array_key_exists('code', $validated)) {
+            $updates['code'] = strtoupper($validated['code']);
+        }
+        if (array_key_exists('type', $validated)) {
+            $type = $validated['type'];
+            $updates['type'] = $type;
+            $updates['percentage'] = $type === 'percentage' ? $validated['percentage'] : 0;
+            $updates['amount'] = $type === 'percentage' ? null : $validated['amount'];
+        }
+        if (array_key_exists('minimumSpend', $validated)) {
+            $updates['minimum_spend'] = $validated['minimumSpend'];
+        }
+        if (array_key_exists('maxUses', $validated)) {
+            $updates['max_uses'] = $validated['maxUses'];
+        }
+        if (array_key_exists('startsAt', $validated)) {
+            $updates['starts_at'] = $validated['startsAt'];
+        }
+        if (array_key_exists('endsAt', $validated)) {
+            $updates['ends_at'] = $validated['endsAt'];
+        }
+        if (array_key_exists('isActive', $validated)) {
+            $updates['is_active'] = $validated['isActive'];
+        }
+
+        if ($updates) {
+            $discount->update($updates);
+        }
+
+        return response()->json(['data' => $discount->fresh()]);
     }
 
     public function deleteDiscount(Request $request, SellerDiscount $discount): JsonResponse
@@ -1399,7 +1596,7 @@ class SellerController extends Controller
             ->map(fn (ProductReview $review) => [
                 'id' => $review->id,
                 'product' => $review->product->name,
-                'buyer' => $review->buyer->name,
+                'buyer' => $review->buyer?->name ?? 'Deleted customer',
                 'rating' => $review->rating,
                 'title' => $review->title,
                 'body' => $review->body,
@@ -1465,8 +1662,9 @@ class SellerController extends Controller
                     'seller' => $product->sellerApplication->shop_name,
                     'location' => 'Sta. Maria, Bulacan',
                     'shippingFee' => (float) ($product->sellerApplication->application_data['shippingFee'] ?? 60),
+                    'freeShippingMinimum' => (float) ($product->sellerApplication->application_data['freeShippingMinimum'] ?? 0),
                     'storefront' => collect($product->sellerApplication->application_data)
-                        ->only(['description', 'logoUrl', 'bannerUrl', 'shippingPolicy', 'returnPolicy', 'shopPhone', 'shopEmail'])
+                        ->only(['description', 'logoUrl', 'bannerUrl', 'shippingPolicy', 'returnPolicy', 'shopPhone', 'shopEmail', 'storeHours'])
                         ->all(),
                 ];
             });
@@ -1526,29 +1724,115 @@ class SellerController extends Controller
     {
         $this->ensureAdmin($request);
 
-        $applications = SellerApplication::query()
-            ->with('user:id,name,email,phone')
-            ->where('status', 'pending')
-            ->oldest()
-            ->get();
+        $validated = $request->validate([
+            'status' => ['sometimes', 'string', Rule::in(['pending', 'approved', 'rejected', 'archived', 'all'])],
+            'state' => ['sometimes', 'string', Rule::in(['all', 'suspended', 'archived'])],
+            'search' => ['sometimes', 'string', 'max:255'],
+        ]);
+        $submittedStatuses = ['pending', 'approved', 'rejected'];
+        $visibleStatuses = [...$submittedStatuses, 'archived'];
+        $counts = null;
+        if ($request->integer('page', 1) === 1) {
+            $statusCounts = SellerApplication::query()
+                ->whereIn('status', $visibleStatuses)
+                ->select('status', DB::raw('COUNT(*) as application_count'))
+                ->groupBy('status')
+                ->pluck('application_count', 'status');
+            $counts = [
+                'pending' => (int) ($statusCounts['pending'] ?? 0),
+                'approved' => (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['rejected'] ?? 0),
+                'all' => $statusCounts->sum(),
+                'archived' => (int) ($statusCounts['archived'] ?? 0),
+                'suspended' => SellerApplication::query()
+                    ->where('status', 'approved')
+                    ->whereHas('user', fn ($query) => $query->where('is_suspended', true))
+                    ->count(),
+            ];
+        }
+        $status = $validated['status'] ?? 'pending';
+        $state = $validated['state'] ?? 'all';
+        $search = trim($validated['search'] ?? '');
+        $applicationId = ctype_digit($search)
+            ? (int) $search
+            : (preg_match('/^SA-(\d+)$/i', $search, $matches) ? (int) $matches[1] : null);
+        $applicationsQuery = SellerApplication::query()
+            ->with(['user' => fn ($query) => $query->withTrashed()->select(
+                'id',
+                'name',
+                'email',
+                'phone',
+                'is_suspended',
+                'is_verified',
+                'deleted_at',
+            )]);
+        if ($state === 'archived') {
+            $applicationsQuery->where('status', 'archived');
+        } elseif ($state === 'suspended') {
+            $applicationsQuery
+                ->where('status', 'approved')
+                ->whereHas('user', fn ($query) => $query->where('is_suspended', true));
+        } elseif ($status === 'all') {
+            $applicationsQuery->whereIn('status', $visibleStatuses);
+        } else {
+            $applicationsQuery->where('status', $status);
+        }
+        $applications = $applicationsQuery
+            ->when($search !== '', fn ($query) => $query->where(function ($builder) use ($applicationId, $search) {
+                $builder->whereLike('shop_name', "%{$search}%")
+                    ->orWhereLike('category', "%{$search}%")
+                    ->orWhereHas('user', fn ($userQuery) => $userQuery
+                        ->whereLike('name', "%{$search}%")
+                        ->orWhereLike('email', "%{$search}%")
+                        ->orWhereLike('phone', "%{$search}%"));
+                if ($applicationId !== null) {
+                    $builder->orWhere('id', $applicationId);
+                }
+            }))
+            ->latest()
+            ->paginate(10);
 
         return response()->json([
-            'data' => $applications->map(fn (SellerApplication $application) => [
+            'data' => $applications->getCollection()->map(fn (SellerApplication $application) => [
                 ...$this->applicationData($application),
-                'applicant' => $application->user,
+                'applicant' => $application->user ? [
+                    'id' => $application->user->id,
+                    'name' => $application->user->name,
+                    'email' => $application->user->email,
+                    'phone' => $application->user->phone,
+                    'suspended' => $application->user->is_suspended,
+                    'verified' => $application->user->is_verified,
+                    'deleted' => $application->user->trashed(),
+                ] : null,
             ]),
+            'pagination' => [
+                'currentPage' => $applications->currentPage(),
+                'lastPage' => $applications->lastPage(),
+                'perPage' => $applications->perPage(),
+                'total' => $applications->total(),
+            ],
+            'counts' => $counts,
         ]);
     }
 
     public function reviewApplication(Request $request, SellerApplication $application): JsonResponse
     {
         $this->ensureAdmin($request);
-        abort_unless($application->status === 'pending', 409, 'Only pending applications can be reviewed.');
-
         $validated = $request->validate([
-            'status' => ['required', Rule::in(['approved', 'rejected'])],
+            'status' => ['required', Rule::in(['pending', 'approved', 'rejected'])],
             'reviewerNote' => ['nullable', 'string', 'max:2000'],
+            'reviewChecklist' => ['exclude_unless:status,approved', 'required', 'array:identityMatches,businessAddressValid,productsComply'],
+            'reviewChecklist.identityMatches' => ['exclude_unless:status,approved', 'required', 'accepted'],
+            'reviewChecklist.businessAddressValid' => ['exclude_unless:status,approved', 'required', 'accepted'],
+            'reviewChecklist.productsComply' => ['exclude_unless:status,approved', 'required', 'accepted'],
         ]);
+        if ($validated['status'] === 'pending') {
+            abort_unless($application->status === 'rejected', 409, 'Only rejected applications can be reconsidered.');
+            $application->update(['status' => 'pending']);
+
+            return response()->json(['data' => $this->applicationData($application->fresh())]);
+        }
+        abort_unless($application->status === 'pending', 409, 'Only pending applications can be reviewed.');
 
         $details = $application->application_data ?? [];
         if ($validated['status'] === 'rejected') {
@@ -1566,6 +1850,34 @@ class SellerController extends Controller
         return response()->json([
             'data' => $this->applicationData($application->fresh()),
         ]);
+    }
+
+    public function archiveApplication(Request $request, SellerApplication $application): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless(in_array($application->status, ['approved', 'rejected'], true), 409, 'Only approved sellers or rejected applications can be archived.');
+
+        $application->update([
+            'archived_status' => $application->status,
+            'status' => 'archived',
+        ]);
+
+        return response()->json(['data' => $this->applicationData($application->fresh())]);
+    }
+
+    public function restoreApplication(Request $request, SellerApplication $application): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless($application->status === 'archived', 409, 'Only archived applications can be restored.');
+
+        $application->update([
+            'status' => in_array($application->archived_status, ['approved', 'rejected'], true)
+                ? $application->archived_status
+                : 'rejected',
+            'archived_status' => null,
+        ]);
+
+        return response()->json(['data' => $this->applicationData($application->fresh())]);
     }
 
     public function downloadDocument(Request $request, SellerApplication $application, string $document): StreamedResponse
@@ -1849,8 +2161,10 @@ class SellerController extends Controller
             'shopName' => $application->shop_name,
             'category' => $application->category,
             'status' => $application->status,
+            'archivedStatus' => $application->archived_status,
+            'submittedAt' => $application->created_at,
             'details' => collect($application->application_data)
-                ->except(['shopLogoPath', 'sampleProductPhotoPaths'])
+                ->except(['shopLogoPath', 'shopBannerPath', 'sampleProductPhotoPaths'])
                 ->all(),
             'documents' => collect($storedDocuments)
                 ->map(fn () => true)
@@ -1909,6 +2223,7 @@ class SellerController extends Controller
             'isActive' => $product->is_active,
             'updatedAt' => $product->updated_at?->toISOString(),
             'adminSuspended' => $product->admin_suspended,
+            'moderationReason' => $product->admin_moderation_reason,
         ];
     }
 }

@@ -30,6 +30,7 @@ class BuyerSellerMessagingTest extends TestCase
         $this->actingAs($seller)->getJson('/api/messages')
             ->assertOk()
             ->assertJsonPath('data.0.otherParticipantName', $buyer->name)
+            ->assertJsonPath('data.0.buyerId', $buyer->id)
             ->assertJsonPath('data.0.unreadCount', 1);
 
         $this->actingAs($seller)->getJson("/api/messages/{$conversationId}")

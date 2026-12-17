@@ -1,13 +1,29 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import App from './App'
 import { CartProvider } from './context/CartContext.jsx'
+import { NavigationProtectionProvider } from './context/NavigationProtectionContext.jsx'
 import { WishlistProvider } from './context/WishlistContext.jsx'
 import { ToastProvider } from './context/ToastContext.jsx'
 import './styles/variables.css'
 import './styles/design-system.css'
 import './index.css'
+
+const router = createBrowserRouter([{
+  path: '*',
+  element: (
+    <NavigationProtectionProvider>
+      <ToastProvider>
+        <WishlistProvider>
+          <CartProvider>
+            <App />
+          </CartProvider>
+        </WishlistProvider>
+      </ToastProvider>
+    </NavigationProtectionProvider>
+  )
+}])
 
 document.addEventListener('error', event => {
   const image = event.target
@@ -21,14 +37,6 @@ document.addEventListener('error', event => {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <ToastProvider>
-        <WishlistProvider>
-          <CartProvider>
-            <App />
-          </CartProvider>
-        </WishlistProvider>
-      </ToastProvider>
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </React.StrictMode>
 )
