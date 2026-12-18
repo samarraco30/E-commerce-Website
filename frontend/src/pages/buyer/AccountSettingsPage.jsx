@@ -12,6 +12,7 @@ import ConfirmationDialog from '../../components/common/ConfirmationDialog'
 import Modal from '../../components/common/Modal'
 import PageLoader from '../../components/common/PageLoader'
 import { useToast } from '../../context/ToastContext'
+import { useNavigationProtection } from '../../context/useNavigationProtection'
 import {
   getAuthStorage,
   getAuthToken,
@@ -264,6 +265,7 @@ export default function AccountSettingsPage() {
   const { success: toastSuccess } = useToast()
   const [section, setSection] = useState('personal')
   const [profile, setProfile] = useState(emptyProfile)
+  const [savedProfile, setSavedProfile] = useState(emptyProfile)
   const [avatarFile, setAvatarFile] = useState(null)
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('')
   const [cropSourceUrl, setCropSourceUrl] = useState('')
@@ -288,6 +290,21 @@ export default function AccountSettingsPage() {
   const [sessionsError, setSessionsError] = useState('')
   const [signingOutOthers, setSigningOutOthers] = useState(false)
   const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false)
+  const profileDirty = JSON.stringify(profile) !== JSON.stringify(savedProfile) ||
+    Boolean(avatarFile || cropSourceUrl)
+  useNavigationProtection(
+    (section === 'personal' && profileDirty) ||
+      (section === 'password' && Object.values(password).some(Boolean)) ||
+      savingProfile ||
+      savingPassword,
+    {
+      title: 'Unsaved Account Changes',
+      message: 'Your account changes have not been saved. Leaving now may discard them.',
+      stayLabel: 'Continue Editing',
+      leaveLabel: 'Leave Page',
+      leaveDisabled: savingProfile || savingPassword
+    }
+  )
 
   const fetchProfile = useCallback(async () => {
     const { data } = await api.get('/user')
@@ -295,14 +312,16 @@ export default function AccountSettingsPage() {
   }, [])
 
   const applyProfile = useCallback(data => {
-    setProfile({
+    const updatedProfile = {
       name: data.name || '',
       username: data.username || '',
       email: data.email || '',
       email_verified: Boolean(data.email_verified),
       phone: data.phone || '',
       avatar_url: data.avatar_url || ''
-    })
+    }
+    setProfile(updatedProfile)
+    setSavedProfile(updatedProfile)
     setAvatarFile(null)
     setAvatarPreviewUrl('')
 

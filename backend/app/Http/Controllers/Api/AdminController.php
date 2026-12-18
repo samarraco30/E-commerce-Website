@@ -56,6 +56,28 @@ class AdminController extends Controller
             ]);
             $month->addMonth();
         }
+        $categoryTotals = [];
+        foreach (Order::query()
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
+            ->select('items')
+            ->cursor() as $order) {
+            foreach ($order->items ?? [] as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $category = trim((string) ($item['category'] ?? '')) ?: 'Other';
+                $quantity = (int) ($item['quantity'] ?? 0);
+                if ($quantity > 0) {
+                    $categoryTotals[$category] = ($categoryTotals[$category] ?? 0) + $quantity;
+                }
+            }
+        }
+        arsort($categoryTotals);
+        $categoryUnitTotal = array_sum($categoryTotals);
+        $topCategories = [];
+        foreach (array_slice($categoryTotals, 0, 5, true) as $category => $quantity) {
+            $topCategories[] = ['category' => $category, 'quantity' => $quantity];
+        }
 
         return response()->json(['data' => [
             'metrics' => [
@@ -91,6 +113,8 @@ class AdminController extends Controller
                 'to' => $periodEnd->toDateString(),
             ],
             'monthlyOrders' => $monthlyOrders,
+            'topCategories' => $topCategories,
+            'categoryUnitTotal' => $categoryUnitTotal,
             'settings' => PlatformSetting::values(),
         ]]);
     }

@@ -174,6 +174,63 @@ class AdminDashboardTest extends TestCase
         }
     }
 
+    public function test_admin_top_selling_categories_use_all_orders_in_the_selected_date_range(): void
+    {
+        Carbon::setTestNow('2026-12-14 10:00:00');
+
+        try {
+            $admin = $this->admin();
+            $buyer = User::factory()->create();
+            $application = $this->application($buyer);
+
+            for ($index = 0; $index < 10; $index++) {
+                $this->order($buyer, $application)->forceFill([
+                    'created_at' => Carbon::parse('2026-11-20 10:00:00')->addMinutes($index),
+                    'items' => [[
+                        'id' => 'seller-1',
+                        'name' => 'Produce item',
+                        'category' => 'Produce',
+                        'quantity' => 1,
+                    ]],
+                ])->save();
+            }
+
+            foreach ([1, 2] as $day) {
+                $this->order($buyer, $application)->forceFill([
+                    'created_at' => Carbon::parse("2026-11-0{$day} 10:00:00"),
+                    'items' => [[
+                        'id' => 'seller-2',
+                        'name' => 'Grain item',
+                        'category' => 'Grains',
+                        'quantity' => 10,
+                    ]],
+                ])->save();
+            }
+
+            $this->order($buyer, $application)->forceFill([
+                'created_at' => Carbon::parse('2026-12-02 10:00:00'),
+                'items' => [[
+                    'id' => 'seller-3',
+                    'name' => 'Bread item',
+                    'category' => 'Bread',
+                    'quantity' => 100,
+                ]],
+            ])->save();
+
+            $this->actingAs($admin, 'sanctum')
+                ->getJson('/api/admin/dashboard?period=custom&from=2026-11-01&to=2026-11-30')
+                ->assertOk()
+                ->assertJsonPath('data.topCategories.0.category', 'Grains')
+                ->assertJsonPath('data.topCategories.0.quantity', 20)
+                ->assertJsonPath('data.topCategories.1.category', 'Produce')
+                ->assertJsonPath('data.topCategories.1.quantity', 10)
+                ->assertJsonCount(2, 'data.topCategories')
+                ->assertJsonPath('data.categoryUnitTotal', 30);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_admin_can_verify_and_suspend_a_buyer_and_suspension_revokes_access(): void
     {
         $admin = $this->admin();

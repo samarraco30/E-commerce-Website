@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useBlocker } from 'react-router-dom'
 import Modal from '../components/common/Modal'
 import { NavigationProtectionContext } from './NavigationProtectionStore'
@@ -24,27 +24,46 @@ export function NavigationProtectionProvider({ children }) {
     }
     setActiveProtection([...protectionsRef.current.values()].at(-1) || null)
   }, [])
-  const shouldBlock = useCallback(({ currentLocation, nextLocation }) => {
+  const shouldBlock = useCallback(({ currentLocation, nextLocation, historyAction }) => {
     if (
       currentLocation.pathname === nextLocation.pathname
       && currentLocation.search === nextLocation.search
       && currentLocation.hash === nextLocation.hash
     ) return false
-    return protectionsRef.current.size > 0
+    const protections = [...protectionsRef.current.values()]
+    return protections.some(protection => (
+      !protection.historyOnly || historyAction === 'POP'
+    ))
   }, [])
   const blocker = useBlocker(shouldBlock)
-  useEffect(() => {
-    if (!activeProtection) return undefined
-
+  const blockerRef = useRef(blocker)
+  useLayoutEffect(() => {
+    blockerRef.current = blocker
+  }, [blocker])
+  useLayoutEffect(() => {
     const handleBeforeUnload = event => {
-      if (!protectionsRef.current.size) return
+      const shouldProtect = [...protectionsRef.current.values()].some(
+        protection => protection.protectBeforeUnload !== false
+      )
+      if (!shouldProtect) return
       event.preventDefault()
-      event.returnValue = ''
+      event.returnValue = 'You have unsaved changes.'
     }
 
     window.addEventListener('beforeunload', handleBeforeUnload)
     return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [activeProtection])
+  }, [])
+
+  useEffect(() => {
+    const clearProtections = () => {
+      protectionsRef.current.clear()
+      setActiveProtection(null)
+      blockerRef.current.reset?.()
+    }
+
+    window.addEventListener('altf4:auth-session-ended', clearProtections)
+    return () => window.removeEventListener('altf4:auth-session-ended', clearProtections)
+  }, [])
 
   const displayedProtection = activeProtection || defaultProtection
 

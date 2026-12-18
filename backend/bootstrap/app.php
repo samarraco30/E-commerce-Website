@@ -14,6 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->alias([
             'account.active' => \App\Http\Middleware\EnsureAccountIsActive::class,
+            'private.response' => \App\Http\Middleware\PreventSensitiveResponseCaching::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

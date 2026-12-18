@@ -338,8 +338,44 @@ export default function SellerDashboard() {
   const [ordersRefreshError, setOrdersRefreshError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const discountFormDirty = Boolean(
+    discountForm.name ||
+    discountForm.code ||
+    discountForm.type !== 'percentage' ||
+    discountForm.value ||
+    discountForm.minimumSpend ||
+    discountForm.maxUses ||
+    discountForm.startsAt ||
+    discountForm.endsAt
+  )
+  const discountEditDirty = Boolean(editingDiscount && (
+    discountEditForm.code !== (editingDiscount.code || '') ||
+    discountEditForm.status !== (editingDiscount.is_active ? 'active' : 'paused') ||
+    discountEditForm.type !== (editingDiscount.type || 'percentage') ||
+    discountEditForm.value !== String(
+      editingDiscount.type === 'percentage'
+        ? editingDiscount.percentage || ''
+        : editingDiscount.amount || ''
+    ) ||
+    discountEditForm.minimumSpend !== (
+      editingDiscount.minimum_spend == null ? '' : String(editingDiscount.minimum_spend)
+    ) ||
+    discountEditForm.startsAt !== toDateTimeLocal(editingDiscount.starts_at) ||
+    discountEditForm.endsAt !== toDateTimeLocal(editingDiscount.ends_at)
+  ))
   useNavigationProtection(
-    (showProductForm && productFormDirty) || shopFormDirty,
+    (showProductForm && productFormDirty) ||
+      shopFormDirty ||
+      (inventoryAdjustmentProduct && (
+        inventorySaving || inventoryRestockQuantity !== '1' || inventoryBatchNote.trim()
+      )) ||
+      inventorySaving ||
+      discountFormDirty ||
+      discountEditDirty ||
+      discountSaving ||
+      Boolean(shopDocumentUploading || shopLogoFile || shopBannerFile) ||
+      Object.values(reviewResponses).some(response => Boolean(response.trim())) ||
+      Object.values(trackingNumbers).some(value => Boolean(value.trim())),
     {
       title: shopFormDirty ? 'Unsaved Shop Settings' : 'Unsaved Product Changes',
       message: shopFormDirty
@@ -1082,6 +1118,11 @@ export default function SellerDashboard() {
         status: next,
         trackingNumber: trackingNumbers[order.id] || order.trackingNumber || ''
       })
+      setTrackingNumbers(current => {
+        const nextValues = { ...current }
+        delete nextValues[order.id]
+        return nextValues
+      })
       await loadSellerData()
       toastSuccess('Order updated', `Order ${order.id} was updated to ${next}.`)
       setError('')
@@ -1232,6 +1273,11 @@ export default function SellerDashboard() {
     if (!response) return
     try {
       await api.post(`/seller/reviews/${review.id}/response`, { response })
+      setReviewResponses(current => {
+        const nextResponses = { ...current }
+        delete nextResponses[review.id]
+        return nextResponses
+      })
       await loadSellerData()
       toastSuccess('Response posted', 'Your reply is now visible to the buyer.')
     } catch (requestError) {

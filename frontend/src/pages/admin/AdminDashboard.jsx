@@ -259,7 +259,9 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
     title: 'Leave the admin dashboard?',
     message: 'Are you sure you want to leave the admin dashboard?',
     stayLabel: 'Stay in Admin',
-    leaveLabel: 'Leave Admin'
+    leaveLabel: 'Leave Admin',
+    historyOnly: true,
+    protectBeforeUnload: false
   })
   const { success: toastSuccess } = useToast()
   const adminUser = getAuthUser()
@@ -322,6 +324,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
   const [accountSuspensionError, setAccountSuspensionError] = useState('')
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('')
   const [settings, setSettings] = useState(initialSettings)
+  const [savedSettings, setSavedSettings] = useState(initialSettings)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
@@ -330,6 +333,29 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
   const [busy, setBusy] = useState(false)
   const [pendingConfirmation, setPendingConfirmation] = useState(null)
   const [error, setError] = useState('')
+  const accountEditDirty = isEditingAccount && (
+    accountEditForm.name !== (selectedAccount?.name || '') ||
+    accountEditForm.email !== (selectedAccount?.email || '') ||
+    accountEditForm.phone !== (selectedAccount?.phone || '')
+  )
+  const adminFormDirty = busy ||
+    accountEditDirty ||
+    (section === 'settings' && Object.keys(settings).some(key => settings[key] !== savedSettings[key])) ||
+    Boolean(restrictionProduct && restrictionNote.trim()) ||
+    Boolean(
+      selectedSellerApplication &&
+      sellerReviewNote.trim() &&
+      sellerReviewNote.trim() !== (selectedSellerApplication.reviewerNote || '').trim()
+    ) ||
+    Boolean(accountSuspensionReason.trim()) ||
+    Boolean(deleteConfirmationText)
+  const clearDirtyProtection = useNavigationProtection(adminFormDirty, {
+    title: 'Unsaved Admin Changes',
+    message: 'Your administrative changes have not been saved. Leaving now may discard them.',
+    stayLabel: 'Continue Editing',
+    leaveLabel: 'Leave Page',
+    leaveDisabled: busy
+  })
 
   useEffect(() => {
     if (dashboardHistoryReady.current) return
@@ -399,7 +425,9 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
     }
     if (targetSection === 'settings') {
       const { data } = await api.get('/admin/settings')
-      setSettings({ ...initialSettings, ...data.data })
+      const loadedSettings = { ...initialSettings, ...data.data }
+      setSettings(loadedSettings)
+      setSavedSettings(loadedSettings)
       return
     }
     const params = new URLSearchParams()
@@ -973,6 +1001,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
 
       clearAuthSession()
       clearNavigationProtection()
+      clearDirtyProtection()
       navigate('/login', { replace: true })
       return
     }
@@ -1004,7 +1033,11 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
         default_shipping_fee: Number(settings.default_shipping_fee),
         return_window_days: Number(settings.return_window_days),
         suspicious_order_amount: Number(settings.suspicious_order_amount)
-      }).then(({ data }) => setSettings({ ...initialSettings, ...data.data })),
+      }).then(({ data }) => {
+        const saved = { ...initialSettings, ...data.data }
+        setSettings(saved)
+        setSavedSettings(saved)
+      }),
       'Platform settings saved.',
       'settings'
     )
@@ -1161,25 +1194,8 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
   const chartArea = chartPoints.length
     ? `M ${chartPoints[0].x},190 L ${chartLine.replaceAll(',', ' ')} L ${chartPoints[chartPoints.length - 1].x},190 Z`
     : ''
-  const categoryTotals = new Map()
-
-  recentOrders.forEach(order => {
-    if (!Array.isArray(order.items)) return
-    order.items.forEach(item => {
-      const category = typeof item.category === 'string' && item.category.trim()
-        ? item.category.trim()
-        : 'Other'
-      const quantity = Number(item.quantity) || 0
-      if (quantity > 0) {
-        categoryTotals.set(category, (categoryTotals.get(category) || 0) + quantity)
-      }
-    })
-  })
-
-  const topCategories = [...categoryTotals.entries()]
-    .sort((left, right) => right[1] - left[1])
-    .slice(0, 5)
-  const categoryUnitTotal = topCategories.reduce((total, [, quantity]) => total + quantity, 0)
+  const topCategories = dashboard?.topCategories || []
+  const categoryUnitTotal = Number(dashboard?.categoryUnitTotal || 0)
   const adminUserName = adminUser?.name || 'Administrator'
   const adminInitials = adminUserName
     .split(/\s+/)
@@ -1496,12 +1512,12 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
                   <header>
                     <div>
                       <h2>Top-selling categories</h2>
-                      <p>Share of units in the latest orders</p>
+                      <p>Top categories in {dashboardPeriodLabel.toLowerCase()}</p>
                     </div>
                   </header>
                   {topCategories.length ? (
                     <div className="admin-category-list">
-                      {topCategories.map(([category, quantity]) => (
+                      {topCategories.map(({ category, quantity }) => (
                         <div className="admin-category-row" key={category}>
                           <div>
                             <span>{category}</span>
@@ -1510,7 +1526,7 @@ export default function AdminDashboard({ initialSection = 'overview' }) {
                           <div
                             className="admin-category-track"
                             role="meter"
-                            aria-label={`${category} share of recent order units`}
+                            aria-label={`${category} share of units in ${dashboardPeriodLabel.toLowerCase()}`}
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={Math.round(quantity / categoryUnitTotal * 100)}

@@ -117,6 +117,22 @@ export default function CheckoutPage({
   const idempotencyStorageKey = `tuklas.checkout.idempotency:${accountUser?.id || 'account'}:${JSON.stringify(
     items.map(item => [item.id, item.quantity, item.selectedVariations || []])
   )}`
+  const checkoutDraftStorageKey = `${idempotencyStorageKey}:draft`
+  const [restoredDraft] = useState(() => {
+    try {
+      const savedDraft = JSON.parse(window.sessionStorage.getItem(checkoutDraftStorageKey) || 'null')
+      if (
+        !savedDraft ||
+        typeof savedDraft !== 'object' ||
+        !savedDraft.details ||
+        typeof savedDraft.details !== 'object'
+      ) return null
+      return savedDraft
+    } catch (storageError) {
+      console.error('Could not restore checkout details.', storageError)
+      return null
+    }
+  })
   const getIdempotencyKey = () => {
     if (idempotencyKeyRef.current?.storageKey === idempotencyStorageKey) {
       return idempotencyKeyRef.current.key
@@ -146,35 +162,47 @@ export default function CheckoutPage({
     }
   }
   const subtotal = items.reduce((total, item) => total + Number(item.price) * Number(item.quantity), 0)
-  const [step, setStep] = useState(1)
+  const [step, setStep] = useState(() => (
+    Number.isInteger(restoredDraft?.step) && restoredDraft.step >= 1 && restoredDraft.step <= 3
+      ? restoredDraft.step
+      : 1
+  ))
   const [savedAddresses, setSavedAddresses] = useState([])
   const [selectedAddressId, setSelectedAddressId] = useState(
-    () => requestedAddressId ? String(requestedAddressId) : ''
+    () => restoredDraft?.selectedAddressId
+      ? String(restoredDraft.selectedAddressId)
+      : requestedAddressId ? String(requestedAddressId) : ''
   )
   const [details, setDetails] = useState(() => ({
     ...initialDetails,
     fullName: accountUser?.name || '',
     email: accountUser?.email || '',
-    phone: accountUser?.phone || ''
+    phone: accountUser?.phone || '',
+    ...restoredDraft?.details
   }))
-  const [showAddressModal, setShowAddressModal] = useState(false)
-  const [newAddress, setNewAddress] = useState(initialNewAddress)
+  const [showAddressModal, setShowAddressModal] = useState(
+    () => restoredDraft?.showAddressModal === true
+  )
+  const [newAddress, setNewAddress] = useState(() => ({
+    ...initialNewAddress,
+    ...restoredDraft?.newAddress
+  }))
   const [addressError, setAddressError] = useState('')
   const [contactErrors, setContactErrors] = useState({})
   const [addressSelectionError, setAddressSelectionError] = useState('')
   const [savingAddress, setSavingAddress] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [checkoutDirty, setCheckoutDirty] = useState(false)
+  const [checkoutDirty, setCheckoutDirty] = useState(() => Boolean(restoredDraft))
   const [showExitConfirmation, setShowExitConfirmation] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState(
-    () => requestedPaymentMethod || 'Cash on delivery'
+    () => restoredDraft?.paymentMethod || requestedPaymentMethod || 'Cash on delivery'
   )
   const [discountCode, setDiscountCode] = useState(
-    () => requestedDiscountCode || ''
+    () => restoredDraft?.discountCode || requestedDiscountCode || ''
   )
   const [manualDiscountCode, setManualDiscountCode] = useState(
-    () => requestedDiscountCode || null
+    () => restoredDraft?.manualDiscountCode || requestedDiscountCode || null
   )
   const clearNavigationProtection = useNavigationProtection(checkoutDirty || submitting, {
     title: 'Leave Checkout?',
@@ -210,6 +238,35 @@ export default function CheckoutPage({
     { number: 2, title: 'Delivery' },
     { number: 3, title: 'Review & pay' }
   ]
+
+  useEffect(() => {
+    if (!checkoutDirty) return
+    try {
+      window.sessionStorage.setItem(checkoutDraftStorageKey, JSON.stringify({
+        step,
+        selectedAddressId,
+        details,
+        showAddressModal,
+        newAddress,
+        paymentMethod,
+        discountCode,
+        manualDiscountCode
+      }))
+    } catch (storageError) {
+      console.error('Could not save checkout details for this browser session.', storageError)
+    }
+  }, [
+    checkoutDirty,
+    checkoutDraftStorageKey,
+    details,
+    discountCode,
+    manualDiscountCode,
+    newAddress,
+    paymentMethod,
+    selectedAddressId,
+    showAddressModal,
+    step
+  ])
 
   useEffect(() => {
     let active = true
@@ -571,6 +628,7 @@ export default function CheckoutPage({
       })
       try {
         window.sessionStorage.removeItem(idempotencyStorageKey)
+        window.sessionStorage.removeItem(checkoutDraftStorageKey)
       } catch (storageError) {
         console.error('Could not clear the completed checkout request key.', storageError)
       }

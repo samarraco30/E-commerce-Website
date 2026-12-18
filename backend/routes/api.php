@@ -33,10 +33,10 @@ Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchangeHand
 Route::post('/auth/email/verification-notification', [AuthController::class, 'resendEmailVerification'])->middleware('throttle:6,1');
 Route::post('/auth/forgot-password', [AuthController::class, 'sendPasswordResetLink'])->middleware('throttle:5,1');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
-Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware(['auth:sanctum', 'private.response']);
 Route::post('/payments/hitpay/webhook', HitPayWebhookController::class)->middleware('throttle:60,1');
 
-Route::middleware(['auth:sanctum', 'verified', 'account.active'])->group(function () {
+Route::middleware(['auth:sanctum', 'verified', 'account.active', 'private.response'])->group(function () {
     Route::get('/messages', [MessageController::class, 'index']);
     Route::post('/messages', [MessageController::class, 'start'])->middleware('throttle:30,1');
     Route::get('/messages/{conversationId}', [MessageController::class, 'show']);
@@ -121,4 +121,4 @@ Route::middleware(['auth:sanctum', 'verified', 'account.active'])->group(functio
     Route::patch('/admin/settings', [AdminController::class, 'updateSettings']);
 });
 
-Route::get('/user', [AuthController::class, 'user'])->middleware(['auth:sanctum', 'verified', 'account.active']);
+Route::get('/user', [AuthController::class, 'user'])->middleware(['auth:sanctum', 'verified', 'account.active', 'private.response']);

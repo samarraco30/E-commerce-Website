@@ -8,6 +8,7 @@ import { formatAddress } from '../../data/addressUtils'
 import Alert from '../../components/common/Alert'
 import ConfirmationDialog from '../../components/common/ConfirmationDialog'
 import PageLoader from '../../components/common/PageLoader'
+import { useNavigationProtection } from '../../context/useNavigationProtection'
 import '../../styles/buyer/buyer-checkout.css'
 import '../../styles/buyer/buyer-address-editor.css'
 
@@ -63,6 +64,7 @@ export default function AddressBookPage() {
   const [provinceRequired, setProvinceRequired] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [formDirty, setFormDirty] = useState(false)
   const [pendingRemovalId, setPendingRemovalId] = useState(null)
   const [removingAddress, setRemovingAddress] = useState(false)
   const formRef = useRef(null)
@@ -71,6 +73,16 @@ export default function AddressBookPage() {
   const editingId = editMatch ? Number(editMatch[1]) : null
   const isFormPage = location.pathname === '/buyer/addresses/new' || Boolean(editMatch)
   const returnToCartCheckout = location.state?.returnToCartCheckout === true
+  const clearNavigationProtection = useNavigationProtection(
+    (isFormPage && formDirty) || saving || removingAddress,
+    {
+      title: 'Unsaved Address Changes',
+      message: 'Your delivery address changes have not been saved. Leaving now may discard them.',
+      stayLabel: 'Continue Editing',
+      leaveLabel: 'Leave Page',
+      leaveDisabled: saving || removingAddress
+    }
+  )
 
   const loadAddresses = async () => {
     const { data } = await api.get('/addresses')
@@ -98,6 +110,7 @@ export default function AddressBookPage() {
   useEffect(() => {
     if (location.pathname === '/buyer/addresses/new') {
       setForm({ ...blankAddress })
+      setFormDirty(false)
       setError('')
       setFieldErrors({})
       setProvinceRequired(false)
@@ -121,6 +134,7 @@ export default function AddressBookPage() {
         locationConfirmed: hasLocationPin(address),
         independentCitySelected: !address.provinceCode && Boolean(address.cityMunicipalityCode)
       })
+      setFormDirty(false)
       setError('')
       setFieldErrors({})
       setProvinceRequired(false)
@@ -134,6 +148,7 @@ export default function AddressBookPage() {
   }, [isFormPage])
 
   const handleChange = event => {
+    setFormDirty(true)
     const name = event.target.name
     const value = name === 'phone'
       ? event.target.value.replace(/\D/g, '').slice(0, 11)
@@ -161,6 +176,7 @@ export default function AddressBookPage() {
   }
 
   const handleStreetAddressChange = event => {
+    setFormDirty(true)
     const value = event.target.value
     setForm(current => ({
       ...current,
@@ -180,6 +196,7 @@ export default function AddressBookPage() {
   }
 
   const setAddressLabel = label => {
+    setFormDirty(true)
     setForm(current => ({ ...current, label }))
     if (label && label !== 'Other') {
       setFieldErrors(current => {
@@ -191,6 +208,7 @@ export default function AddressBookPage() {
   }
 
   const handleLocationChange = useCallback((updater, fieldsToClear = []) => {
+    setFormDirty(true)
     if (fieldsToClear.length) {
       setFieldErrors(current => {
         const next = { ...current }
@@ -287,6 +305,8 @@ export default function AddressBookPage() {
     request
       .then(async () => {
         await loadAddresses()
+        setFormDirty(false)
+        clearNavigationProtection()
         setError('')
         toastSuccess(
           editingId ? 'Address updated' : 'Address saved',
@@ -446,7 +466,10 @@ export default function AddressBookPage() {
                 <input
                   type="checkbox"
                   checked={Boolean(form.isDefault)}
-                  onChange={event => setForm(current => ({ ...current, isDefault: event.target.checked }))}
+                  onChange={event => {
+                    setFormDirty(true)
+                    setForm(current => ({ ...current, isDefault: event.target.checked }))
+                  }}
                 />
               </label>
             </div>

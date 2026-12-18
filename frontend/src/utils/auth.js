@@ -1,6 +1,7 @@
 const TOKEN_KEY = 'altf4.auth.token'
 const USER_KEY = 'altf4.auth.user'
 const AUTH_SESSION_CHANGED = 'altf4:auth-session-changed'
+const AUTH_SESSION_ENDED = 'altf4:auth-session-ended'
 
 export function getAuthStorage() {
   if (window.localStorage.getItem(TOKEN_KEY)) return window.localStorage
@@ -46,10 +47,15 @@ export function clearAuthSession() {
   window.localStorage.removeItem(USER_KEY)
   window.sessionStorage.removeItem(USER_KEY)
   window.dispatchEvent(new Event(AUTH_SESSION_CHANGED))
+  window.dispatchEvent(new Event(AUTH_SESSION_ENDED))
 }
 
 export function getAuthSessionChangedEventName() {
   return AUTH_SESSION_CHANGED
+}
+
+export function getAuthSessionEndedEventName() {
+  return AUTH_SESSION_ENDED
 }
 
 export function requireLogin(navigate, from) {

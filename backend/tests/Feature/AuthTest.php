@@ -36,6 +36,22 @@ class AuthTest extends TestCase
         $this->assertSame(':memory:', config('database.connections.sqlite.database'));
     }
 
+    public function test_authenticated_responses_are_not_cached(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/user')
+            ->assertOk()
+            ->assertHeader('Pragma', 'no-cache')
+            ->assertHeader('Expires', '0');
+
+        $this->assertStringContainsString(
+            'no-store',
+            $response->headers->get('Cache-Control')
+        );
+    }
+
     public function test_a_buyer_can_register_then_sign_in(): void
     {
         Notification::fake();

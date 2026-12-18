@@ -2049,9 +2049,11 @@ function AppContent() {
 
   if (currentPath === '/buyer/wishlist') {
     return (
-      <BuyerLayout>
-        <WishlistPage />
-      </BuyerLayout>
+      <RequireAuth>
+        <BuyerLayout>
+          <WishlistPage />
+        </BuyerLayout>
+      </RequireAuth>
     )
   }
 
@@ -2077,7 +2079,7 @@ function AppContent() {
 
   if (currentPath === '/seller') {
     return (
-      <RequireAuth>
+      <RequireAuth sellerOnly>
         <SellerDashboard />
       </RequireAuth>
     )
